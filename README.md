@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**，以及 **客户端快速开始设置页**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -10,7 +10,8 @@ Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)
 Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)  
 Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)  
 需求导入与追踪报告：[docs/REQUIREMENTS_REPORT.md](docs/REQUIREMENTS_REPORT.md)  
-白盒覆盖率报告：[docs/WHITEBOX_REPORT.md](docs/WHITEBOX_REPORT.md)
+白盒覆盖率报告：[docs/WHITEBOX_REPORT.md](docs/WHITEBOX_REPORT.md)  
+客户端设置页报告：[docs/CLIENT_UI_REPORT.md](docs/CLIENT_UI_REPORT.md)
 
 ## 当前能力
 
@@ -42,7 +43,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 
 当前已完成无界面核心和首版运行引擎，以下仍属于后续阶段：
 
-- 客户端设置页、安装向导、任务中心和可视化页面。
+- 客户端配对向导、任务中心和数据可视化页面；当前已提供静态快速开始设置区域。
 - AI 自行设计并补充完整测试用例集（当前已将探索操作录制为 YAML）。
 - 页面关系图、操作缓存、选择器沉淀和受控自愈。
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
@@ -357,6 +358,29 @@ pnpm exec tsx scripts/record-case.ts
 - 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
 - 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
 
+## 客户端设置页
+
+Web GUI 的“设置”中新增 **AI 真机测试** 区域，显示：
+
+- 插件版本。
+- Android 真机连接步骤。
+- YAML 用例录制和执行入口说明。
+- 交付包、缺陷、需求工具说明。
+- 当前配置项与限制。
+
+该页面由根目录 `client.js` 以 DSH 客户端模块格式提供，并在 `package.json` 中声明：
+
+```json
+"dsh": {
+  "client": {
+    "platform": "web",
+    "inject": ["@deepseek-ai/dsh-client-ui-settings"]
+  }
+}
+```
+
+当前设置页是快速开始说明，尚未连接任务中心、配对向导或实时运行数据；这些功能需要后续接入 DSH 客户端数据 API。
+
 ## 白盒覆盖率与测试执行
 
 支持两条路径：
@@ -644,3 +668,4 @@ pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 - `v0.4.3`：新增未覆盖需求用例草稿生成、草稿覆盖隔离和非草稿用例保护。
 - `v0.5.0`：新增白盒覆盖率快照导入和交付包覆盖率报告/数据工作簿。
 - `v0.5.1`：新增项目测试脚本执行、白盒运行持久化和成功后自动导入覆盖率。
+- `v0.6.0`：新增 Web 客户端设置页入口和快速开始说明。

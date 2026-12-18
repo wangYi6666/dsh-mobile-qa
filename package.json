@@ -1,12 +1,22 @@
 {
   "name": "dsh-plugin-ai-phone-qa",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "AI real-device testing plugin for DeepSeek Harness: Android ADB control, evidence capture, and test automation foundations.",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./client.js"
+    }
+  },
   "files": [
     "lib",
+    "client.js",
     "cordis.patch.yml",
     "README.md",
     "docs",
@@ -19,6 +29,12 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   },
   "engines": {
