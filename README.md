@@ -1,12 +1,13 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**，并推进了 **Phase 2：YAML 测试用例、SQLite 运行持久化、顺序执行引擎、后台运行、运行查询，以及探索录制自动生成 YAML 用例**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**，并实现 **Phase 3 首版：客户交付包自动生成**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
 完整开发计划：[docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)  
 Phase 1 实现与真机验证报告：[docs/PHASE1_REPORT.md](docs/PHASE1_REPORT.md)  
-Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)
+Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)  
+Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)
 
 ## 当前能力
 
@@ -28,6 +29,7 @@ Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)
 - 前台同步运行、后台运行、运行状态查询、运行列表和取消请求。
 - 探索录制：调用 `phone_case_draft_start` 后，成功的手机操作和断言会自动追加到草稿，`phone_case_draft_finish` 可校验并生成 YAML 用例。
 - 录制草稿强制要求至少一个文本/应用断言，避免生成没有预期结果的用例。
+- 客户交付包：读取用例库和运行记录，生成 Word 测试计划/总结报告、Excel 测试用例/执行记录/缺陷候选/需求矩阵、YAML 自动化脚本、证据附件和 ZIP。
 
 已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取、logcat 采集，第一条 YAML 用例 `TC-CALC-001`（7×8=56）完整通过（9 步、约 17 秒）；录制探索生成的 `TC-REC-CALC-001` 也通过该用例文件重新执行成功（9 步）。
 
@@ -39,7 +41,7 @@ Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)
 - AI 自行设计并补充完整测试用例集（当前已将探索操作录制为 YAML）。
 - 页面关系图、操作缓存、选择器沉淀和受控自愈。
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
-- BUG 生命周期、客户交付用测试用例文档、Excel/Word 客户交付包。
+- BUG 确认/去重/回归的完整生命周期管理（当前缺陷清单来自失败步骤的候选）。
 - 性能采集、白盒覆盖率、iOS/Mac 节点、多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
@@ -98,6 +100,7 @@ dsh --profile ai-phone-qa-test --dump-config
     defaultDevice: ''
     dataDir: 'D:\ai-phone-qa\data'
     casesDir: 'D:\ai-phone-qa\cases'
+    deliverablesDir: 'D:\ai-phone-qa\data\deliverables'
     commandTimeoutMs: 20000
     allowUnicodeViaAdbKeyboard: false
     adbKeyboardPackage: 'com.android.adbkeyboard'
@@ -111,6 +114,7 @@ dsh --profile ai-phone-qa-test --dump-config
 | `defaultDevice` | 空 | 工具未传入 `serial` 时使用的设备序列号 |
 | `dataDir` | `~/.ai-phone-qa` | 截图、UI XML、日志、临时文件、运行数据库和默认用例目录 |
 | `casesDir` | `<dataDir>/cases` | YAML 测试用例目录；不传绝对 `casePath` 时按此目录解析 |
+| `deliverablesDir` | `<dataDir>/deliverables` | 客户交付包输出目录 |
 | `commandTimeoutMs` | `20000` | 单次 ADB 命令超时时间 |
 | `allowUnicodeViaAdbKeyboard` | `false` | 是否允许通过 ADBKeyboard 输入中文/Unicode |
 | `adbKeyboardPackage` | `com.android.adbkeyboard` | ADBKeyboard 的包名 |
@@ -196,6 +200,12 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_get_run_status` | 查询运行状态、步骤详情和证据 |
 | `phone_list_runs` | 列出最近运行记录 |
 | `phone_cancel_run` | 请求取消当前活动的运行 |
+
+交付物生成工具：
+
+| 工具 | 用途 |
+|---|---|
+| `phone_generate_deliverables` | 根据测试用例和持久化运行生成测试计划、用例库、执行记录、缺陷候选、总结报告、需求矩阵、证据附件和 ZIP 交付包 |
 
 ## 用例示例和运行
 
@@ -302,6 +312,53 @@ pnpm exec tsx scripts/record-case.ts
 - 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
 - 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
 
+## 客户交付包自动生成
+
+调用：
+
+```text
+phone_generate_deliverables({
+  projectName: "商城小程序",
+  version: "v1.0.0",
+  runIds: ["run-..."],        // 省略则使用最近 limit 条运行
+  limit: 10,
+  includeEvidence: true,
+  outputName: "商城小程序_测试交付包"
+})
+```
+
+生成目录示例：
+
+```text
+商城小程序_AI真机测试交付包_v1.0.0/
+├── 01_测试计划.docx
+├── 02_测试用例.xlsx
+├── 03_测试执行记录.xlsx
+├── 04_缺陷清单.xlsx
+├── 05_测试总结报告.docx
+├── 06_需求追踪矩阵.xlsx
+├── 07_自动化脚本/cases/
+├── evidence/<runId>/
+├── README.md
+├── manifest.json
+└── ...
+```
+
+同时会生成一个同名 `.zip` 包。
+
+边界说明：
+
+- 当前缺陷清单由失败运行中的失败步骤自动生成，状态为“待确认”，需要人工复现和定级。
+- 需求追踪矩阵基于用例的 `requirementIds` 字段；未填写该字段的用例会显示为“未关联需求”。
+- 测试用例和总结报告是自动生成的交付草稿，仍需测试负责人审核。
+- 当前不包含性能测试报告、白盒覆盖率报告和 iOS 结果。
+
+本地验证命令：
+
+```powershell
+pnpm exec tsx scripts/generate-deliverables.ts
+```
+
 ## 证据保存
 
 默认保存到 `dataDir/evidence/<日期>/<设备序列号>/`：
@@ -324,6 +381,7 @@ pnpm exec tsx scripts/verify-input.ts      # 设置搜索框输入 WLAN
 pnpm exec tsx scripts/probe-settings.ts    # 查看设置页 UI 元素
 pnpm exec tsx scripts/run-case.ts          # 执行 cases/calculator-7x8.yaml 并写入 SQLite
 pnpm exec tsx scripts/record-case.ts       # 真实探索录制并生成 YAML 用例
+pnpm exec tsx scripts/generate-deliverables.ts  # 根据用例与运行记录生成客户交付包
 ```
 
 这些脚本默认使用 `.tools/platform-tools/adb`；通过环境变量 `ADB_PATH`、`DEVICE`、`ADB_TIMEOUT_MS` 可以覆盖。
@@ -342,3 +400,4 @@ pnpm exec tsx scripts/record-case.ts       # 真实探索录制并生成 YAML �
 - `v0.1.0`：Phase 1 核心实现，Android ADB 工具层、证据目录、配置、自动化测试和真机验证。
 - `v0.2.0`：Phase 2 首版，YAML 用例模型与校验、SQLite 运行持久化、顺序执行引擎、重试、断言、失败取证、后台运行和运行查询工具。
 - `v0.2.1`：新增探索草稿录制、自动追加成功操作和断言、生成并保存 YAML 用例，以及独立断言/等待工具。
+- `v0.3.0`：新增客户交付包生成：测试计划/总结 Word、测试用例/执行记录/缺陷候选/需求矩阵 Excel、YAML 自动化脚本、证据附件和 ZIP 打包。

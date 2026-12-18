@@ -67,6 +67,8 @@ export function createRecorderTools(recorder: CaseRecorderApi) {
         id: { type: 'string', description: 'Case id. Generated when omitted.' },
         name: { type: 'string', required: true, description: 'Human-readable case name.' },
         description: { type: 'string', description: 'Optional case description.' },
+        module: { type: 'string', description: 'Optional module name for reports.' },
+        requirementIds: { type: 'array', items: { type: 'string' }, description: 'Optional linked requirement ids.' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: 'Case priority, defaults to P2.' },
         type: {
           type: 'string',
@@ -94,6 +96,8 @@ export function createRecorderTools(recorder: CaseRecorderApi) {
             ...(args.id ? { id: args.id } : {}),
             name: args.name,
             ...(args.description ? { description: args.description } : {}),
+            ...(args.module ? { module: args.module } : {}),
+            ...(args.requirementIds ? { requirementIds: args.requirementIds } : {}),
             priority: args.priority as DraftStartInput['priority'],
             type: args.type as DraftStartInput['type'],
             ...(args.tags ? { tags: args.tags } : {}),

@@ -169,12 +169,13 @@ describe('phone tool registration', () => {
       defaultDevice: '',
       dataDir,
       casesDir: '',
+      deliverablesDir: '',
       commandTimeoutMs: 1000,
       allowUnicodeViaAdbKeyboard: false,
       adbKeyboardPackage: 'com.android.adbkeyboard',
     });
 
-    expect(tools).toHaveLength(29);
+    expect(tools).toHaveLength(30);
     for (const tool of tools) {
       expect((tool as { name: string }).name).toMatch(/^phone_/);
     }

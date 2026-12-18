@@ -106,6 +106,8 @@ export const testCaseSchema = z
     id: z.string().regex(/^[A-Za-z0-9._-]+$/, 'Case id may only contain letters, numbers, dot, underscore and hyphen'),
     name: z.string().min(1),
     description: z.string().optional(),
+    module: z.string().optional(),
+    requirementIds: z.array(z.string()).default([]),
     priority: z.enum(['P0', 'P1', 'P2', 'P3']).default('P2'),
     type: z
       .enum(['functional', 'smoke', 'regression', 'ui', 'boundary', 'negative', 'performance'])
@@ -195,6 +197,8 @@ export function caseSummary(testCase: TestCase) {
     id: testCase.id,
     name: testCase.name,
     description: testCase.description,
+    module: testCase.module,
+    requirementIds: testCase.requirementIds,
     priority: testCase.priority,
     type: testCase.type,
     source: testCase.source,

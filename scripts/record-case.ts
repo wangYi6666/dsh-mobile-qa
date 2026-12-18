@@ -43,6 +43,8 @@ async function main() {
     id: 'TC-REC-CALC-001',
     name: '录制生成：计算器 7 乘 8',
     description: 'Recorded from a real-device exploration session.',
+    module: '计算器',
+    requirementIds: ['DEMO-CALC-001'],
     type: 'smoke',
     tags: ['generated', 'calculator'],
     preconditions: ['已连接测试 Android 设备', '设备已安装 com.miui.calculator'],

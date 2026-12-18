@@ -20,6 +20,8 @@ export interface DraftStartInput {
   id?: string;
   name: string;
   description?: string;
+  module?: string;
+  requirementIds?: string[];
   priority?: TestCase['priority'];
   type?: TestCase['type'];
   tags?: string[];
@@ -53,6 +55,8 @@ interface ActiveDraft {
   caseId: string;
   name: string;
   description?: string;
+  module?: string;
+  requirementIds: string[];
   priority: TestCase['priority'];
   type: TestCase['type'];
   tags: string[];
@@ -111,6 +115,8 @@ export class CaseRecorder implements StepRecorder {
       caseId,
       name,
       ...(input.description ? { description: input.description } : {}),
+      ...(input.module ? { module: input.module } : {}),
+      requirementIds: input.requirementIds ?? [],
       priority: input.priority ?? 'P2',
       type: input.type ?? 'functional',
       tags: input.tags ?? [],
@@ -165,6 +171,8 @@ export class CaseRecorder implements StepRecorder {
         id: draft.caseId,
         name: draft.name,
         ...(draft.description ? { description: draft.description } : {}),
+        ...(draft.module ? { module: draft.module } : {}),
+        requirementIds: draft.requirementIds,
         priority: draft.priority,
         type: draft.type,
         source: 'recorder',

@@ -1,6 +1,9 @@
 id: TC-CALC-001
 name: 计算器 7 乘 8 等于 56
 description: Phase 2 smoke case that launches the Xiaomi calculator and asserts the rendered result.
+module: 计算器
+requirementIds:
+  - DEMO-CALC-001
 priority: P2
 type: smoke
 source: manual

@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { AdbClient } from './adb.js';
 import { Config, resolveConfig } from './config.js';
+import { DeliverableService } from './deliverables.js';
+import { createDeliverableTools } from './deliverable-tools.js';
 import { CaseRecorder } from './recorder.js';
 import { createRecorderTools } from './recorder-tools.js';
 import { createRunTools } from './run-tools.js';
@@ -22,16 +24,23 @@ export { RunService, TestRunner } from './runner.js';
 export { createRunTools } from './run-tools.js';
 export { CaseRecorder, type StepRecorder } from './recorder.js';
 export { createRecorderTools } from './recorder-tools.js';
+export { DeliverableService } from './deliverables.js';
+export { createDeliverableTools } from './deliverable-tools.js';
 
 export function apply(ctx: Context, config: Config) {
   const resolvedConfig = resolveConfig(config);
   const adb = new AdbClient(resolvedConfig);
   const runService = new RunService(adb, resolvedConfig);
   const recorder = new CaseRecorder(resolvedConfig.casesDir);
+  const deliverables = new DeliverableService(runService, {
+    casesDir: resolvedConfig.casesDir,
+    deliverablesDir: resolvedConfig.deliverablesDir,
+  });
   const tools = [
     ...createPhoneTools(adb, recorder),
     ...createRecorderTools(recorder),
     ...createRunTools(runService),
+    ...createDeliverableTools(deliverables),
   ];
 
   for (const tool of tools) {
