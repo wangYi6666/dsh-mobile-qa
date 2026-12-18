@@ -870,3 +870,12 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.11.0`：新增 Windows 内置 OCR、截图 OCR 和按 OCR 文本点击工具。
 - `v0.12.0`：将 OCR 自动接入 `tapText` 的 UI dump/文本缺失回退链，并记录步骤详情和截图证据。
 - `v0.13.0`：新增基于 WebDriverAgent 的 iOS 状态、截图和按文本点击工具。
+
+## 许可证
+
+本项目采用 [Apache License 2.0](LICENSE) 开源。
+
+- 允许商业使用、修改、分发和私有使用。
+- 分发时需要保留许可证文本和相关版权/归属声明。
+- 许可证包含明确的专利授权条款。
+- 完整条款见 [LICENSE](LICENSE)。
