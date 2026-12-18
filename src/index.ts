@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Context } from '@deepseek-ai/cordis';
 import { AdbClient } from './adb.js';
 import { CaseDraftService } from './case-drafts.js';
@@ -8,6 +9,8 @@ import { DashboardService } from './dashboard.js';
 import { createCoverageTools } from './coverage-tools.js';
 import { DefectService } from './defects.js';
 import { createDefectTools } from './defect-tools.js';
+import { DeviceActionService } from './device-actions.js';
+import { PluginError, toToolError } from './errors.js';
 import { DeliverableService } from './deliverables.js';
 import { createDeliverableTools } from './deliverable-tools.js';
 import { PerformanceService } from './performance.js';
@@ -52,19 +55,42 @@ export { createCoverageTools } from './coverage-tools.js';
 export { WhiteboxService } from './whitebox.js';
 export { createWhiteboxTools } from './whitebox-tools.js';
 export { DashboardService } from './dashboard.js';
-
-interface DashboardResponse {
-  writeHead(status: number, headers?: Record<string, string>): void;
-  end(body?: string): void;
-}
+export { DeviceActionService } from './device-actions.js';
 
 interface DashboardWebServer {
   register(route: {
     kind: 'exact';
     path: string;
-    handler: (request: unknown, response: DashboardResponse) => void | Promise<void>;
+    handler: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>;
     auth?: 'required' | 'anonymous';
   }): () => void;
+}
+
+function writeJson(response: ServerResponse, status: number, value: unknown): void {
+  response.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  response.end(JSON.stringify(value));
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    total += buffer.length;
+    if (total > 32 * 1024) {
+      throw new PluginError('DEVICE_ACTION_BODY_TOO_LARGE', 'Device action body must be at most 32 KB.');
+    }
+    chunks.push(buffer);
+  }
+  if (total === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  } catch {
+    throw new PluginError('DEVICE_ACTION_INVALID_JSON', 'Device action body must be valid JSON.');
+  }
 }
 
 interface DashboardContext {
@@ -74,34 +100,75 @@ interface DashboardContext {
   webServer?: DashboardWebServer;
 }
 
-function mountDashboardRoute(context: DashboardContext, dashboard: DashboardService, webServer: DashboardWebServer): void {
-  const register = () => webServer.register({
-    kind: 'exact',
-    path: '/ai-phone-qa/summary',
-    auth: 'required',
-    handler: async (_request, response) => {
-      try {
-        const body = JSON.stringify(await dashboard.summary());
-        response.writeHead(200, {
-          'content-type': 'application/json; charset=utf-8',
-          'cache-control': 'no-store',
-        });
-        response.end(body);
-      } catch (error) {
-        response.writeHead(500, {
-          'content-type': 'application/json; charset=utf-8',
-          'cache-control': 'no-store',
-        });
-        response.end(JSON.stringify({
-          ok: false,
-          error: {
-            code: 'DASHBOARD_SUMMARY_FAILED',
-            message: error instanceof Error ? error.message : String(error),
-          },
-        }));
-      }
-    },
-  });
+function mountDashboardRoutes(
+  context: DashboardContext,
+  dashboard: DashboardService,
+  deviceActions: DeviceActionService,
+  webServer: DashboardWebServer,
+): void {
+  const register = () => {
+    const disposeSummary = webServer.register({
+      kind: 'exact',
+      path: '/ai-phone-qa/summary',
+      auth: 'required',
+      handler: async (_request, response) => {
+        try {
+          writeJson(response, 200, await dashboard.summary());
+        } catch (error) {
+          writeJson(response, 500, {
+            ok: false,
+            error: {
+              code: 'DASHBOARD_SUMMARY_FAILED',
+              message: error instanceof Error ? error.message : String(error),
+            },
+          });
+        }
+      },
+    });
+    const disposeAction = webServer.register({
+      kind: 'exact',
+      path: '/ai-phone-qa/device-action',
+      auth: 'required',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST', 'cache-control': 'no-store' });
+          response.end();
+          return;
+        }
+        const contentType = String(request.headers['content-type'] ?? '').toLowerCase();
+        if (!contentType.startsWith('application/json')) {
+          writeJson(response, 415, {
+            ok: false,
+            error: {
+              code: 'DEVICE_ACTION_CONTENT_TYPE',
+              message: 'Content-Type must be application/json.',
+            },
+          });
+          return;
+        }
+        try {
+          const body = await readJsonBody(request);
+          writeJson(response, 200, await deviceActions.run(body));
+        } catch (error) {
+          if (error instanceof PluginError) {
+            writeJson(response, 400, { ok: false, error: toToolError(error) });
+          } else {
+            writeJson(response, 500, {
+              ok: false,
+              error: {
+                code: 'DEVICE_ACTION_FAILED',
+                message: error instanceof Error ? error.message : String(error),
+              },
+            });
+          }
+        }
+      },
+    });
+    return () => {
+      disposeAction();
+      disposeSummary();
+    };
+  };
   if (typeof context.effect === 'function') {
     context.effect(register);
   } else {
@@ -109,20 +176,20 @@ function mountDashboardRoute(context: DashboardContext, dashboard: DashboardServ
   }
 }
 
-function registerDashboardRoute(ctx: Context, dashboard: DashboardService): void {
+function registerDashboardRoutes(ctx: Context, dashboard: DashboardService, deviceActions: DeviceActionService): void {
   const context = ctx as unknown as DashboardContext;
   if (typeof context.inject === 'function') {
     context.inject(['webServer'], (child) => {
       const webServer = child.webServer
         ?? (typeof child.get === 'function' ? (child.get('webServer') as DashboardWebServer | undefined) : undefined);
-      if (webServer) mountDashboardRoute(child, dashboard, webServer);
+      if (webServer) mountDashboardRoutes(child, dashboard, deviceActions, webServer);
     });
     return;
   }
   const webServer = typeof context.get === 'function'
     ? (context.get('webServer') as DashboardWebServer | undefined)
     : undefined;
-  if (webServer) mountDashboardRoute(context, dashboard, webServer);
+  if (webServer) mountDashboardRoutes(context, dashboard, deviceActions, webServer);
 }
 
 export function apply(ctx: Context, config: Config) {
@@ -141,8 +208,9 @@ export function apply(ctx: Context, config: Config) {
     casesDir: resolvedConfig.casesDir,
     deliverablesDir: resolvedConfig.deliverablesDir,
     requirementsDir: resolvedConfig.requirementsDir,
-  });
-  registerDashboardRoute(ctx, dashboard);
+  }, adb);
+  const deviceActions = new DeviceActionService(adb);
+  registerDashboardRoutes(ctx, dashboard, deviceActions);
   const deliverables = new DeliverableService(
     runService,
     {

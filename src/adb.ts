@@ -170,6 +170,7 @@ export interface PhoneAdbApi {
   resolveSerial(serial: string | undefined, signal?: AbortSignal): Promise<string>;
   healthCheck(signal?: AbortSignal): Promise<HealthCheckResult>;
   connect(address: string, signal?: AbortSignal): Promise<ConnectResult>;
+  pairDevice(address: string, code: string, signal?: AbortSignal): Promise<{ ok: boolean; address: string; message: string; error?: ToolError }>;
   disconnect(address: string | undefined, signal?: AbortSignal): Promise<{ ok: boolean; address: string; message: string; error?: ToolError }>;
   getDeviceInfo(serial: string | undefined, signal?: AbortSignal): Promise<DeviceDetails>;
   screenshot(serial: string | undefined, signal?: AbortSignal): Promise<ScreenshotResult>;
@@ -876,6 +877,28 @@ export class AdbClient implements PhoneAdbApi {
       message,
       devices: await this.listDevices(signal).catch(() => []),
     };
+  }
+
+  async pairDevice(
+    address: string,
+    code: string,
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; address: string; message: string; error?: ToolError }> {
+    const result = await this.run(['pair', address, code], signal);
+    const message = errorText(result);
+    if (result.exitCode !== 0 || !/Successfully paired/i.test(message)) {
+      return {
+        ok: false,
+        address,
+        message,
+        error: {
+          code: 'ADB_PAIR_FAILED',
+          message: 'ADB could not pair with the Android device. Check the pairing address and six-digit code.',
+          details: truncate(message, 2000),
+        },
+      };
+    }
+    return { ok: true, address, message };
   }
 
   async disconnect(

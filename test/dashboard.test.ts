@@ -53,6 +53,14 @@ describe('DashboardService', () => {
     const service = new DashboardService(
       { getStore: async () => store },
       { dataDir: dir, casesDir, deliverablesDir, requirementsDir: path.join(dir, 'requirements') },
+      {
+        async listDevices() {
+          return [{ serial: 'device-1', state: 'device', connection: 'wifi', model: 'M261DB', product: 'venice' }];
+        },
+        async mdnsServices() {
+          return [{ name: 'adb-device', service: '_adb-tls-connect._tcp', address: '192.168.1.20:5555' }];
+        },
+      },
     );
     const summary = await service.summary();
 
@@ -78,22 +86,29 @@ describe('DashboardService', () => {
       status: 'candidate',
     });
     expect(summary.latestDeliverables[0]?.name).toBe('demo-delivery');
+    expect(summary.devices).toEqual([{
+      serial: 'device-1',
+      state: 'device',
+      connection: 'wifi',
+      model: 'M261DB',
+      product: 'venice',
+    }]);
+    expect(summary.discoveredServices).toEqual([{
+      name: 'adb-device',
+      service: '_adb-tls-connect._tcp',
+      address: '192.168.1.20:5555',
+    }]);
+    expect(summary.deviceWarnings).toEqual([]);
     expect(summary.plugin.name).toBe('dsh-plugin-ai-phone-qa');
   });
 
-  it('registers the summary route when a web server service is available', async () => {
+  it('registers summary and device-action routes and validates pairing input', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'ai-phone-qa-dashboard-route-'));
-    let route: {
+    const routes: Array<{
       kind: string;
       path: string;
-      handler: (
-        request: unknown,
-        response: {
-          writeHead: (status: number, headers?: Record<string, string>) => void;
-          end: (body?: string) => void;
-        },
-      ) => void | Promise<void>;
-    } | undefined;
+      handler: (request: any, response: any) => void | Promise<void>;
+    }> = [];
     const tools: unknown[] = [];
     const disposers: Array<() => void> = [];
     const ctx = {
@@ -104,15 +119,15 @@ describe('DashboardService', () => {
       },
       inject: (dependencies: string[], callback: (child: {
         webServer: {
-          register: (value: typeof route) => () => void;
+          register: (value: (typeof routes)[number]) => () => void;
         };
         effect: (effect: () => () => void) => void;
       }) => void) => {
         if (dependencies.includes('webServer')) {
           callback({
             webServer: {
-              register: (value: typeof route) => {
-                route = value;
+              register: (value) => {
+                routes.push(value);
                 return () => undefined;
               },
             },
@@ -139,16 +154,20 @@ describe('DashboardService', () => {
     });
     for (const dispose of disposers) dispose();
 
-    expect(route).toMatchObject({ kind: 'exact', path: '/ai-phone-qa/summary' });
+    const summaryRoute = routes.find((value) => value.path === '/ai-phone-qa/summary');
+    const actionRoute = routes.find((value) => value.path === '/ai-phone-qa/device-action');
+    expect(summaryRoute).toMatchObject({ kind: 'exact', path: '/ai-phone-qa/summary' });
+    expect(actionRoute).toMatchObject({ kind: 'exact', path: '/ai-phone-qa/device-action' });
+
     let status = 0;
     let responseHeaders: Record<string, string> = {};
     let body = '';
-    await route?.handler({}, {
-      writeHead: (value, headers) => {
+    await summaryRoute?.handler({}, {
+      writeHead: (value: number, headers: Record<string, string>) => {
         status = value;
         responseHeaders = headers ?? {};
       },
-      end: (value) => {
+      end: (value: string) => {
         body = value ?? '';
       },
     });
@@ -157,6 +176,34 @@ describe('DashboardService', () => {
     const payload = JSON.parse(body) as { counts: { cases: number }; plugin: { name: string } };
     expect(payload.counts.cases).toBe(0);
     expect(payload.plugin.name).toBe('dsh-plugin-ai-phone-qa');
+
+    let actionStatus = 0;
+    let actionBody = '';
+    const request = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from(JSON.stringify({
+          type: 'pair',
+          address: '192.168.1.20:37123',
+          code: '123',
+        }));
+      },
+    };
+    await actionRoute?.handler(request, {
+      writeHead: (value: number) => {
+        actionStatus = value;
+      },
+      end: (value: string) => {
+        actionBody = value ?? '';
+      },
+    });
+    expect(actionStatus).toBe(400);
+    expect(JSON.parse(actionBody)).toMatchObject({
+      ok: false,
+      error: { code: 'DEVICE_ACTION_INVALID_CODE' },
+    });
+    expect(actionBody).not.toContain('"code":"123"');
     expect(tools.length).toBe(45);
   });
 });

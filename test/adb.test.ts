@@ -1,7 +1,11 @@
 import { Buffer } from 'node:buffer';
+import os from 'node:os';
+import path from 'node:path';
+import { mkdtempSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
 import {
+  AdbClient,
   computeScreenshotHashes,
   hammingDistanceHex,
   parseCurrentAppFromActivityDump,
@@ -12,6 +16,7 @@ import {
   parseWmDensity,
   parseWmSize,
 } from '../src/adb.js';
+import { resolveConfig } from '../src/config.js';
 
 function makePatternPng(offset: number): Buffer {
   const png = new PNG({ width: 64, height: 64 });
@@ -27,6 +32,38 @@ function makePatternPng(offset: number): Buffer {
   }
   return PNG.sync.write(png);
 }
+
+describe('ADB wireless pairing', () => {
+  it('parses successful and failed adb pair output', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ai-phone-qa-adb-pair-'));
+    const client = new AdbClient(resolveConfig({ dataDir, adbPath: 'adb' }));
+    const mutable = client as unknown as {
+      run: (args: string[]) => Promise<{ stdout: Buffer; stderr: Buffer; exitCode: number }>;
+    };
+    mutable.run = async (args) => {
+      if (args[0] !== 'pair') throw new Error(`unexpected args: ${args.join(' ')}`);
+      return {
+        stdout: Buffer.from('Successfully paired to 192.168.1.20:37123 [guid=adb-device]'),
+        stderr: Buffer.alloc(0),
+        exitCode: 0,
+      };
+    };
+    const success = await client.pairDevice('192.168.1.20:37123', '123456');
+    expect(success).toMatchObject({ ok: true, address: '192.168.1.20:37123' });
+
+    mutable.run = async () => ({
+      stdout: Buffer.alloc(0),
+      stderr: Buffer.from('Failed: Wrong password or connection was dropped.'),
+      exitCode: 1,
+    });
+    const failure = await client.pairDevice('192.168.1.20:37123', '000000');
+    expect(failure).toMatchObject({
+      ok: false,
+      address: '192.168.1.20:37123',
+      error: { code: 'ADB_PAIR_FAILED' },
+    });
+  });
+});
 
 describe('screen fingerprint cache helpers', () => {
   it('produces stable hashes for the same image and detects a changed image', () => {

@@ -1,5 +1,6 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import type { DeviceInfo } from './adb.js';
 import type { DefectRecord, RunRecord, RunStore } from './store.js';
 
 export interface DashboardRun {
@@ -29,6 +30,25 @@ export interface DashboardDeliverable {
   modifiedAt: string;
 }
 
+export interface DashboardDevice {
+  serial: string;
+  state: string;
+  connection: string;
+  model?: string;
+  product?: string;
+}
+
+export interface DashboardDiscovery {
+  name: string;
+  service: string;
+  address: string;
+}
+
+export interface DashboardDeviceApi {
+  listDevices(signal?: AbortSignal): Promise<DeviceInfo[]>;
+  mdnsServices(signal?: AbortSignal): Promise<Array<{ name: string; service: string; address: string }>>;
+}
+
 export interface DashboardSummary {
   generatedAt: string;
   plugin: { name: string; version: string };
@@ -45,6 +65,9 @@ export interface DashboardSummary {
   recentRuns: DashboardRun[];
   recentDefects: DashboardDefect[];
   latestDeliverables: DashboardDeliverable[];
+  devices: DashboardDevice[];
+  discoveredServices: DashboardDiscovery[];
+  deviceWarnings: string[];
 }
 
 export interface DashboardRunApi {
@@ -114,6 +137,7 @@ export class DashboardService {
   constructor(
     private readonly runApi: DashboardRunApi,
     private readonly config: DashboardConfig,
+    private readonly deviceApi?: DashboardDeviceApi,
   ) {}
 
   async summary(): Promise<DashboardSummary> {
@@ -143,6 +167,32 @@ export class DashboardService {
       listDeliverables(this.config.deliverablesDir),
       readPluginInfo(),
     ]);
+
+    const deviceWarnings: string[] = [];
+    let devices: DashboardDevice[] = [];
+    let discoveredServices: DashboardDiscovery[] = [];
+    if (this.deviceApi) {
+      try {
+        devices = (await this.deviceApi.listDevices()).map((device) => ({
+          serial: device.serial,
+          state: device.state,
+          connection: device.connection,
+          ...(device.model ? { model: device.model } : {}),
+          ...(device.product ? { product: device.product } : {}),
+        }));
+      } catch (error) {
+        deviceWarnings.push(`ADB device list failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      try {
+        discoveredServices = (await this.deviceApi.mdnsServices()).map((service) => ({
+          name: service.name,
+          service: service.service,
+          address: service.address,
+        }));
+      } catch (error) {
+        deviceWarnings.push(`ADB mDNS discovery failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
 
     return {
       generatedAt: new Date().toISOString(),
@@ -178,6 +228,9 @@ export class DashboardService {
         updatedAt: defect.updatedAt,
       })),
       latestDeliverables,
+      devices,
+      discoveredServices,
+      deviceWarnings,
     };
   }
 }

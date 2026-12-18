@@ -19,6 +19,7 @@ describe('client settings section', () => {
 
     expect(entry?.id).toBe('dsh-plugin-ai-phone-qa');
     expect(source).toContain('/ai-phone-qa/summary');
+    expect(source).toContain('device-action');
     const module = entry!.factory((id: string) => {
       if (id === 'react') {
         return {

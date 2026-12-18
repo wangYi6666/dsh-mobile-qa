@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**，以及 **客户端任务中心数据接入**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**，以及 **客户端无线调试配对/连接与设备状态展示**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -13,7 +13,8 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 白盒覆盖率报告：[docs/WHITEBOX_REPORT.md](docs/WHITEBOX_REPORT.md)  
 客户端设置页报告：[docs/CLIENT_UI_REPORT.md](docs/CLIENT_UI_REPORT.md)  
 操作缓存报告：[docs/OPERATION_CACHE_REPORT.md](docs/OPERATION_CACHE_REPORT.md)  
-任务中心报告：[docs/TASK_CENTER_REPORT.md](docs/TASK_CENTER_REPORT.md)
+任务中心报告：[docs/TASK_CENTER_REPORT.md](docs/TASK_CENTER_REPORT.md)  
+无线调试配对报告：[docs/PAIRING_REPORT.md](docs/PAIRING_REPORT.md)
 
 ## 当前能力
 
@@ -45,7 +46,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 
 当前已完成无界面核心和首版运行引擎，以下仍属于后续阶段：
 
-- 客户端配对向导和操作按钮；当前已提供任务中心数据面板和静态快速开始说明。
+- 客户端断开设备按钮、任务启动/停止按钮和实时日志流。
 - AI 自行设计并补充完整测试用例集（当前已将探索操作录制为 YAML）。
 - 页面关系图、选择器沉淀和更完整的自愈状态机（当前已实现视觉缓存、resourceId 自愈和 UI dump 回退）。
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
@@ -144,7 +145,10 @@ dsh --profile ai-phone-qa-test --dump-config
 
 ### 2. 本地配对（不要把配对码发给模型）
 
-插件当前不提供把配对码作为模型参数的 MCP 工具，避免配对密钥进入聊天记录。使用本地脚本：
+配对码不作为模型参数传给任何 MCP 工具，避免配对密钥进入聊天记录。可使用：
+
+- Web 设置页的 **AI 真机测试 > 无线调试配对与连接** 表单。配对码通过本机浏览器直接提交给 Host，不进入聊天内容。
+- 本地脚本：
 
 ```powershell
 pnpm pair:device
@@ -371,6 +375,7 @@ Web GUI 的“设置”中新增 **AI 真机测试** 区域，显示：
 - 插件版本。
 - 任务中心：用例、运行、缺陷、需求、性能、覆盖率、白盒运行数量和最近数据。
 - 最近运行、最近缺陷、最近交付包。
+- ADB 设备列表和 mDNS 发现服务。
 - Android 真机连接步骤。
 - YAML 用例录制和执行入口说明。
 - 交付包、缺陷、需求工具说明。
@@ -382,7 +387,21 @@ Web GUI 的“设置”中新增 **AI 真机测试** 区域，显示：
 GET /ai-phone-qa/summary
 ```
 
-接口由 Host 的 `ctx.webServer.register` 注册，使用默认鉴权要求；Web 页面中的客户端通过同源 fetch 读取。接口只返回聚合数据和最近记录，不返回 ADB 密钥或凭据。
+设备操作接口：
+
+```text
+POST /ai-phone-qa/device-action
+Content-Type: application/json
+
+{ "type": "pair", "address": "192.168.1.20:37123", "code": "123456" }
+{ "type": "connect", "address": "192.168.1.20:5555" }
+{ "type": "disconnect", "address": "192.168.1.20:5555" }
+```
+
+- 只接受 JSON 请求体，限制 32 KB。
+- 配对码由浏览器直接提交给本机 Host，不作为模型参数，也不写入日志或数据库。
+- 两个接口都通过 `ctx.webServer.register` 注册并声明 `auth: 'required'`；最终访问控制由 DSH 部署配置决定。
+- 接口只返回聚合数据、设备操作结果，不返回 ADB 密钥或凭据。
 
 该页面由根目录 `client.js` 以 DSH 客户端模块格式提供，并在 `package.json` 中声明：
 
@@ -395,7 +414,7 @@ GET /ai-phone-qa/summary
 }
 ```
 
-当前任务中心已读取 SQLite 和本地交付目录；配对向导、启动/停止任务按钮和实时日志流尚未实现。页面仍保留快速开始说明。
+当前任务中心已读取 SQLite、本地交付目录和 ADB 设备状态，并提供无线调试配对和连接按钮；断开设备按钮、启动/停止任务按钮和实时日志流尚未实现。页面仍保留快速开始说明。
 
 ## 操作缓存与快速点击
 
@@ -730,3 +749,4 @@ pnpm exec tsx scripts/dashboard-demo.ts       # 读取真实数据的任务中�
 - `v0.7.0`：新增带前景应用与截图指纹校验的 `tapText` 操作缓存。
 - `v0.7.1`：新增缓存 resourceId 的 `tapText` 受控自愈。
 - `v0.8.0`：新增客户端任务中心数据面板和 Host 任务中心接口。
+- `v0.9.0`：新增客户端无线调试配对/连接表单、Host 设备操作接口、任务中心设备列表和 mDNS 发现展示。
