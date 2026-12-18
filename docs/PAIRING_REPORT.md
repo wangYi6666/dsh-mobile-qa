@@ -98,8 +98,8 @@ Content-Type: application/json
 全量测试结果：
 
 ```text
-Test Files  20 passed (20)
-Tests       65 passed (65)
+Test Files  21 passed (21)
+Tests       67 passed (67)
 ```
 
 ## 当前限制

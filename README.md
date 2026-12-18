@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**，以及 **客户端无线调试配对/连接/断开、任务取消与设备状态展示**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**、**客户端无线调试配对/连接/断开、任务取消与设备状态展示**，以及 **多设备并发执行同一用例**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -14,7 +14,8 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 客户端设置页报告：[docs/CLIENT_UI_REPORT.md](docs/CLIENT_UI_REPORT.md)  
 操作缓存报告：[docs/OPERATION_CACHE_REPORT.md](docs/OPERATION_CACHE_REPORT.md)  
 任务中心报告：[docs/TASK_CENTER_REPORT.md](docs/TASK_CENTER_REPORT.md)  
-无线调试配对报告：[docs/PAIRING_REPORT.md](docs/PAIRING_REPORT.md)
+无线调试配对报告：[docs/PAIRING_REPORT.md](docs/PAIRING_REPORT.md)  
+多设备执行报告：[docs/MULTI_DEVICE_REPORT.md](docs/MULTI_DEVICE_REPORT.md)
 
 ## 当前能力
 
@@ -54,7 +55,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 - 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
 - 由 AI/测试人员完善需求用例草稿（当前已支持生成可编辑骨架和占位断言）。
 - 覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
-- iOS/Mac 节点和多设备。
+- iOS/Mac 节点。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
 ## 环境要求
@@ -217,10 +218,31 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 |---|---|
 | `phone_validate_case` | 加载并校验 YAML 用例，返回解析摘要和解析后的路径 |
 | `phone_run_case` | 同步执行用例并等待完成，返回 Run、步骤和证据 |
+| `phone_run_case_multi` | 在多个 Android 设备上并发执行同一用例并返回逐设备结果 |
 | `phone_start_run` | 后台启动用例，立即返回 `runId` |
 | `phone_get_run_status` | 查询运行状态、步骤详情和证据 |
 | `phone_list_runs` | 列出最近运行记录 |
 | `phone_cancel_run` | 请求取消当前活动的运行 |
+
+### 多设备执行
+
+```text
+phone_run_case_multi({
+  casePath: "calculator-7x8.yaml",
+  serials: ["192.168.1.20:5555", "192.168.1.21:5555"]
+})
+```
+
+行为：
+
+- 先校验用例，再对设备列表去重。
+- 最多同时执行 8 台设备。
+- 每个设备拥有独立 runId、步骤和证据。
+- 单台设备失败不会阻断其他设备。
+- 返回 `passed`、`failed`、`allPassed` 和逐设备结果/错误。
+- 同一设备已有活动运行时由现有执行器返回 `DEVICE_BUSY`。
+
+当前多设备能力覆盖同一用例并发执行；尚未实现跨设备用例分配、设备矩阵配置和 UI 上的多设备启动按钮。
 
 交付物生成工具：
 
@@ -762,3 +784,4 @@ pnpm exec tsx scripts/dashboard-demo.ts       # 读取真实数据的任务中�
 - `v0.8.0`：新增客户端任务中心数据面板和 Host 任务中心接口。
 - `v0.9.0`：新增客户端无线调试配对/连接表单、Host 设备操作接口、任务中心设备列表和 mDNS 发现展示。
 - `v0.9.1`：新增客户端设备断开按钮、最近运行取消按钮和 Host 任务取消接口。
+- `v0.10.0`：新增 `phone_run_case_multi` 多设备并发执行同一用例。

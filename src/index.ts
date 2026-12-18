@@ -13,6 +13,8 @@ import { DeviceActionService } from './device-actions.js';
 import { PluginError, toToolError } from './errors.js';
 import { DeliverableService } from './deliverables.js';
 import { createDeliverableTools } from './deliverable-tools.js';
+import { MultiDeviceRunService } from './multi-device.js';
+import { createMultiDeviceTools } from './multi-device-tools.js';
 import { PerformanceService } from './performance.js';
 import { createPerformanceTools } from './performance-tools.js';
 import { CaseRecorder } from './recorder.js';
@@ -58,6 +60,8 @@ export { createWhiteboxTools } from './whitebox-tools.js';
 export { DashboardService } from './dashboard.js';
 export { DeviceActionService } from './device-actions.js';
 export { TaskActionService } from './task-actions.js';
+export { MultiDeviceRunService } from './multi-device.js';
+export { createMultiDeviceTools } from './multi-device-tools.js';
 
 interface DashboardWebServer {
   register(route: {
@@ -237,6 +241,7 @@ export function apply(ctx: Context, config: Config) {
   }, adb);
   const deviceActions = new DeviceActionService(adb);
   const taskActions = new TaskActionService(runService);
+  const multiDevice = new MultiDeviceRunService(runService);
   registerDashboardRoutes(ctx, dashboard, deviceActions, taskActions);
   const deliverables = new DeliverableService(
     runService,
@@ -260,6 +265,7 @@ export function apply(ctx: Context, config: Config) {
     ...createCaseDraftTools(caseDrafts),
     ...createCoverageTools(coverage),
     ...createWhiteboxTools(whitebox),
+    ...createMultiDeviceTools(multiDevice),
   ];
 
   for (const tool of tools) {

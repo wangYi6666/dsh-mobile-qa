@@ -61,8 +61,8 @@ GET /ai-phone-qa/summary
 全量测试结果：
 
 ```text
-Test Files  20 passed (20)
-Tests       65 passed (65)
+Test Files  21 passed (21)
+Tests       67 passed (67)
 ```
 
 #### 真实 Web 实例验证
