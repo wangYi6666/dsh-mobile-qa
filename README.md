@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成和白盒覆盖率导入**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -49,7 +49,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 - BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
 - 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
 - 由 AI/测试人员完善需求用例草稿（当前已支持生成可编辑骨架和占位断言）。
-- 白盒测试执行（当前只导入 coverage-summary.json）。
+- 覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
 - iOS/Mac 节点和多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
@@ -249,6 +249,8 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 |---|---|
 | `phone_import_coverage` | 导入 Istanbul/Jest/Vitest 的 `coverage-summary.json` |
 | `phone_list_coverage` | 查询持久化覆盖率快照 |
+| `phone_run_project_tests` | 执行项目 `package.json` 中已定义的测试脚本并持久化结果 |
+| `phone_list_project_test_runs` | 查询持久化白盒测试运行 |
 
 ## 用例示例和运行
 
@@ -355,9 +357,11 @@ pnpm exec tsx scripts/record-case.ts
 - 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
 - 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
 
-## 白盒覆盖率导入
+## 白盒覆盖率与测试执行
 
-当前实现的是 **导入已有覆盖率数据**，不是由插件执行白盒测试：
+支持两条路径：
+
+### 1. 导入已有覆盖率报告
 
 1. 在目标项目中使用 Jest/Vitest 生成 `json-summary` 报告：
    - Vitest：`vitest run --coverage --coverage.reporter=json-summary`
@@ -371,21 +375,45 @@ pnpm exec tsx scripts/record-case.ts
    phone_list_coverage({ projectName: "你的项目名" })
    ```
 
+### 2. 执行项目测试脚本
+
+```text
+phone_run_project_tests({
+  projectRoot: "D:/your-project",
+  scriptName: "test",
+  args: ["--coverage", "--coverage.reporter=json-summary"],
+  coverage: true,
+  timeoutMs: 120000
+})
+phone_list_project_test_runs({ projectName: "你的项目名" })
+```
+
+行为与安全边界：
+
+- 只允许执行项目 `package.json` 中已经定义的脚本，脚本名必须存在。
+- 参数只接受字母、数字和 `_./:=,@+-[]`，不接受 shell 元字符。
+- 自动识别 `pnpm-lock.yaml`、`yarn.lock`，否则使用 `npm`。
+- 默认超时 120 秒；超时会终止测试进程并返回 `WHITEBOX_TIMEOUT`。
+- 测试退出码为 0 时默认导入 `coverage/coverage-summary.json`，也可关闭 `coverage`。
+- 每次运行保存项目名、脚本、参数、命令、退出码、耗时、输出尾部和覆盖率快照 ID。
+- 该工具会执行本地项目代码；只应对允许执行的项目使用。
+
 存储内容：
 
 - 项目名、项目根目录、摘要文件路径和采集时间。
 - 行、语句、函数、分支覆盖率。
 - 覆盖文件数量。
+- 白盒测试运行记录。
 
 交付包集成：
 
 - 已导入覆盖率快照时，生成 `10_白盒覆盖率报告.docx` 和 `11_白盒覆盖率数据.xlsx`。
-- 报告中明确标注覆盖率来自已有 json-summary，且插件没有执行项目测试。
+- 覆盖率报告中明确标注数据来源与使用限制。
 
 限制：
 
 - 需要项目自己安装覆盖率工具并生成报告。
-- 尚未实现项目测试执行、覆盖率阈值、增量覆盖率、按需求追踪覆盖率。
+- 尚未实现覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
 - 小程序源码需要确认覆盖率工具使用的是编译前源码或可解释的 source map。
 
 ## 需求导入与追踪
@@ -615,3 +643,4 @@ pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 - `v0.4.2`：新增 DOCX/PDF 需求文本提取和导入。
 - `v0.4.3`：新增未覆盖需求用例草稿生成、草稿覆盖隔离和非草稿用例保护。
 - `v0.5.0`：新增白盒覆盖率快照导入和交付包覆盖率报告/数据工作簿。
+- `v0.5.1`：新增项目测试脚本执行、白盒运行持久化和成功后自动导入覆盖率。

@@ -69,6 +69,19 @@ export function parseCoverageSummary(content: string): ParsedCoverageSummary {
   };
 }
 
+export async function deriveProjectName(projectRoot: string): Promise<string> {
+  try {
+    const packageText = await readFile(path.join(projectRoot, 'package.json'), 'utf8');
+    const packageJson = JSON.parse(packageText) as { name?: unknown };
+    if (typeof packageJson.name === 'string' && packageJson.name.trim()) {
+      return packageJson.name.trim();
+    }
+  } catch {
+    // Fall back to the directory name when package.json is absent or invalid.
+  }
+  return path.basename(projectRoot) || projectRoot;
+}
+
 export class CoverageService {
   constructor(private readonly runApi: CoverageRunApi) {}
 
@@ -97,7 +110,7 @@ export class CoverageService {
     const parsed = parseCoverageSummary(content);
     let projectName = input.projectName?.trim();
     if (!projectName) {
-      projectName = await this.deriveProjectName(projectRoot);
+      projectName = await deriveProjectName(projectRoot);
     }
     const store = await this.runApi.getStore();
     return await store.createCoverageSnapshot({
@@ -107,19 +120,6 @@ export class CoverageService {
       capturedAt: new Date().toISOString(),
       ...parsed,
     });
-  }
-
-  private async deriveProjectName(projectRoot: string): Promise<string> {
-    try {
-      const packageText = await readFile(path.join(projectRoot, 'package.json'), 'utf8');
-      const packageJson = JSON.parse(packageText) as { name?: unknown };
-      if (typeof packageJson.name === 'string' && packageJson.name.trim()) {
-        return packageJson.name.trim();
-      }
-    } catch {
-      // Fall back to the directory name when package.json is absent or invalid.
-    }
-    return path.basename(projectRoot) || projectRoot;
   }
 
   async list(filter: CoverageFilter = {}): Promise<CoverageSnapshot[]> {

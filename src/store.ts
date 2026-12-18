@@ -155,6 +155,41 @@ export interface UpdateDefectInput {
   analysis?: string;
 }
 
+export interface ProjectTestRun {
+  id: number;
+  projectName: string;
+  projectRoot: string;
+  scriptName: string;
+  args: string[];
+  command: string;
+  exitCode: number | null;
+  durationMs: number;
+  startedAt: string;
+  stdoutTail: string;
+  stderrTail: string;
+  coverageSnapshotId?: number;
+}
+
+export interface CreateProjectTestRunInput {
+  projectName: string;
+  projectRoot: string;
+  scriptName: string;
+  args: string[];
+  command: string;
+  exitCode: number | null;
+  durationMs: number;
+  startedAt: string;
+  stdoutTail: string;
+  stderrTail: string;
+  coverageSnapshotId?: number;
+}
+
+export interface ProjectTestRunFilter {
+  projectName?: string;
+  projectRoot?: string;
+  limit?: number;
+}
+
 export interface CoverageMetric {
   total: number;
   covered: number;
@@ -342,6 +377,23 @@ function rowToStep(row: Row, evidenceRows: EvidenceRecord[]): StepResultRecord {
 
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === 'number' ? value : undefined;
+}
+
+function rowToProjectTestRun(row: Row): ProjectTestRun {
+  return {
+    id: requiredNumber(row.id),
+    projectName: requiredString(row.project_name),
+    projectRoot: requiredString(row.project_root),
+    scriptName: requiredString(row.script_name),
+    args: parseJsonValue<string[]>(row.args_json, []),
+    command: requiredString(row.command),
+    exitCode: typeof row.exit_code === 'number' ? row.exit_code : null,
+    durationMs: requiredNumber(row.duration_ms),
+    startedAt: requiredString(row.started_at),
+    stdoutTail: optionalString(row.stdout_tail) ?? '',
+    stderrTail: optionalString(row.stderr_tail) ?? '',
+    ...(typeof row.coverage_snapshot_id === 'number' ? { coverageSnapshotId: row.coverage_snapshot_id } : {}),
+  };
 }
 
 function coverageMetricFromRow(row: Row, prefix: string): CoverageMetric {
@@ -576,6 +628,22 @@ CREATE TABLE IF NOT EXISTS coverage_snapshots (
   file_count INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_coverage_project ON coverage_snapshots(project_name, captured_at DESC);
+
+CREATE TABLE IF NOT EXISTS project_test_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_name TEXT NOT NULL,
+  project_root TEXT NOT NULL,
+  script_name TEXT NOT NULL,
+  args_json TEXT NOT NULL,
+  command TEXT NOT NULL,
+  exit_code INTEGER,
+  duration_ms INTEGER NOT NULL,
+  started_at TEXT NOT NULL,
+  stdout_tail TEXT,
+  stderr_tail TEXT,
+  coverage_snapshot_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_project_test_runs_project ON project_test_runs(project_name, started_at DESC);
 `;
 
 export class RunStore {
@@ -1108,6 +1176,54 @@ export class RunStore {
       params,
     );
     return rows.map(rowToCoverageSnapshot);
+  }
+
+  async createProjectTestRun(input: CreateProjectTestRunInput): Promise<ProjectTestRun> {
+    this.run(
+      `INSERT INTO project_test_runs
+       (project_name, project_root, script_name, args_json, command, exit_code, duration_ms, started_at,
+        stdout_tail, stderr_tail, coverage_snapshot_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.projectName,
+        input.projectRoot,
+        input.scriptName,
+        JSON.stringify(input.args),
+        input.command,
+        input.exitCode,
+        input.durationMs,
+        input.startedAt,
+        input.stdoutTail,
+        input.stderrTail,
+        input.coverageSnapshotId ?? null,
+      ],
+    );
+    await this.persist();
+    const idRow = this.queryOne<Row>('SELECT last_insert_rowid() AS id');
+    const id = requiredNumber(idRow?.id);
+    const row = this.queryOne<Row>('SELECT * FROM project_test_runs WHERE id = ?', [id]);
+    if (!row) throw new PluginError('PROJECT_TEST_RUN_WRITE_FAILED', 'Project test run was not persisted.');
+    return rowToProjectTestRun(row);
+  }
+
+  async listProjectTestRuns(filter: ProjectTestRunFilter = {}): Promise<ProjectTestRun[]> {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    if (filter.projectName) {
+      where.push('project_name = ?');
+      params.push(filter.projectName);
+    }
+    if (filter.projectRoot) {
+      where.push('project_root = ?');
+      params.push(filter.projectRoot);
+    }
+    const limit = Math.max(1, Math.min(500, Math.trunc(filter.limit ?? 100)));
+    params.push(limit);
+    const rows = this.queryAll<Row>(
+      `SELECT * FROM project_test_runs ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY started_at DESC LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToProjectTestRun);
   }
 }
 

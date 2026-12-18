@@ -1,7 +1,7 @@
 # Phase 5 进展报告：白盒覆盖率导入
 
 日期：2026-12-18  
-版本：`dsh-plugin-ai-phone-qa@0.5.0`
+版本：`dsh-plugin-ai-phone-qa@0.5.1`
 
 ## 完成范围
 
@@ -30,14 +30,33 @@ SQLite 新增 `coverage_snapshots` 表：
 
 项目名称优先取目标项目 `package.json` 的 `name`，否则使用目录名。
 
-### 3. 覆盖率工具
+### 3. 白盒测试执行
+
+新增 `WhiteboxService`：
+
+- 只执行目标项目 `package.json` 中已定义的脚本。
+- 自动识别 pnpm、yarn 或 npm。
+- 支持安全参数传递和超时终止。
+- 每次运行写入 SQLite `project_test_runs` 表：
+  - 项目名、项目根目录、脚本、参数和命令。
+  - 退出码、耗时、开始时间。
+  - stdout/stderr 尾部。
+  - 关联的覆盖率快照 ID。
+- 测试退出码为 0 时，默认导入 `coverage/coverage-summary.json`。
+
+新增工具：
+
+- `phone_run_project_tests`
+- `phone_list_project_test_runs`
+
+### 4. 覆盖率工具
 
 新增：
 
 - `phone_import_coverage`
 - `phone_list_coverage`
 
-插件工具总数达到 **43 个**。
+插件工具总数达到 **45 个**。
 
 调用示意：
 
@@ -49,7 +68,7 @@ phone_import_coverage({
 phone_list_coverage({ projectName: "your-project" })
 ```
 
-### 4. 交付包集成
+### 5. 交付包集成
 
 当存在覆盖率快照时，交付包新增：
 
@@ -69,12 +88,15 @@ phone_list_coverage({ projectName: "your-project" })
 - 覆盖率快照持久化和项目名过滤。
 - 覆盖率文件缺失错误。
 - 交付包生成覆盖率报告和数据工作簿。
+- 在临时真实项目中执行 `npm run test`，持久化运行并自动导入覆盖率。
+- 拒绝未定义的脚本名和含 shell 元字符的参数。
+- 验证未执行不安全脚本时不产生运行记录。
 
 测试结果：
 
 ```text
-Test Files  14 passed (14)
-Tests       51 passed (51)
+Test Files  15 passed (15)
+Tests       53 passed (53)
 ```
 
 ## 真实项目验证状态
@@ -91,7 +113,8 @@ Tests       51 passed (51)
 
 ## 重要限制
 
-- 当前只导入覆盖率摘要，不执行项目测试。
+- 需要目标项目提供可执行的 `package.json` 测试脚本。
+- 当前只解析 `coverage-summary.json`，不解析 `coverage-final.json` 或 lcov。
 - 不设置覆盖率通过阈值。
 - 不计算增量覆盖率。
 - 不建立需求到覆盖率文件/行的细粒度追踪。
@@ -100,7 +123,6 @@ Tests       51 passed (51)
 
 ## 下一步
 
-1. 增加白盒测试执行器：安全执行项目 `package.json` 中已定义的测试脚本。
-2. 解析 `coverage-final.json` 或 lcov，支持按文件和按行查看。
-3. 增加覆盖率基线和失败阈值。
-4. 实现客户端界面、OCR/操作缓存/自愈和 iOS 节点。
+1. 解析 `coverage-final.json` 或 lcov，支持按文件和按行查看。
+2. 增加覆盖率基线和失败阈值。
+3. 实现客户端界面、OCR/操作缓存/自愈和 iOS 节点。

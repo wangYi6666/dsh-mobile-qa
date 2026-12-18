@@ -14,6 +14,8 @@ import { createPerformanceTools } from './performance-tools.js';
 import { CaseRecorder } from './recorder.js';
 import { RequirementService } from './requirements.js';
 import { createRequirementTools } from './requirement-tools.js';
+import { WhiteboxService } from './whitebox.js';
+import { createWhiteboxTools } from './whitebox-tools.js';
 import { createRecorderTools } from './recorder-tools.js';
 import { createRunTools } from './run-tools.js';
 import { RunService } from './runner.js';
@@ -46,6 +48,8 @@ export { CaseDraftService } from './case-drafts.js';
 export { createCaseDraftTools } from './case-draft-tools.js';
 export { CoverageService, parseCoverageSummary } from './coverage.js';
 export { createCoverageTools } from './coverage-tools.js';
+export { WhiteboxService } from './whitebox.js';
+export { createWhiteboxTools } from './whitebox-tools.js';
 
 export function apply(ctx: Context, config: Config) {
   const resolvedConfig = resolveConfig(config);
@@ -57,6 +61,7 @@ export function apply(ctx: Context, config: Config) {
   const requirements = new RequirementService(runService, resolvedConfig.requirementsDir);
   const caseDrafts = new CaseDraftService(runService, { casesDir: resolvedConfig.casesDir });
   const coverage = new CoverageService(runService);
+  const whitebox = new WhiteboxService(runService, coverage);
   const deliverables = new DeliverableService(
     runService,
     {
@@ -78,6 +83,7 @@ export function apply(ctx: Context, config: Config) {
     ...createRequirementTools(requirements),
     ...createCaseDraftTools(caseDrafts),
     ...createCoverageTools(coverage),
+    ...createWhiteboxTools(whitebox),
   ];
 
   for (const tool of tools) {
