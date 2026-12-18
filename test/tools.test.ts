@@ -176,7 +176,7 @@ describe('phone tool registration', () => {
       adbKeyboardPackage: 'com.android.adbkeyboard',
     });
 
-    expect(tools).toHaveLength(46);
+    expect(tools).toHaveLength(49);
     for (const tool of tools) {
       expect((tool as { name: string }).name).toMatch(/^phone_/);
     }

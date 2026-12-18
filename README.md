@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**、**客户端无线调试配对/连接/断开、任务取消与设备状态展示**，以及 **多设备并发执行同一用例**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**、**客户端无线调试配对/连接/断开、任务取消与设备状态展示**、**多设备并发执行同一用例**，以及 **Windows 内置 OCR 文本定位与点击**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -15,7 +15,8 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 操作缓存报告：[docs/OPERATION_CACHE_REPORT.md](docs/OPERATION_CACHE_REPORT.md)  
 任务中心报告：[docs/TASK_CENTER_REPORT.md](docs/TASK_CENTER_REPORT.md)  
 无线调试配对报告：[docs/PAIRING_REPORT.md](docs/PAIRING_REPORT.md)  
-多设备执行报告：[docs/MULTI_DEVICE_REPORT.md](docs/MULTI_DEVICE_REPORT.md)
+多设备执行报告：[docs/MULTI_DEVICE_REPORT.md](docs/MULTI_DEVICE_REPORT.md)  
+OCR 报告：[docs/OCR_REPORT.md](docs/OCR_REPORT.md)
 
 ## 当前能力
 
@@ -56,6 +57,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 - 由 AI/测试人员完善需求用例草稿（当前已支持生成可编辑骨架和占位断言）。
 - 覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
 - iOS/Mac 节点。
+- `tapText` 自动 OCR 回退（当前 OCR 是独立工具），以及任务启动/停止、实时日志和完整自愈状态机。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
 ## 环境要求
@@ -200,6 +202,9 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_assert_text` | 轮询等待文本出现；录制时写入 assertText |
 | `phone_assert_app` | 轮询等待前台应用；录制时写入 assertApp |
 | `phone_wait` | 等待指定毫秒；录制时写入 sleep |
+| `phone_ocr_image` | 用 Windows 内置 OCR 识别已有 PNG 图片 |
+| `phone_ocr_screenshot` | 截取 Android 屏幕并执行 OCR |
+| `phone_ocr_tap_text` | 用 OCR 按文本定位并点击屏幕坐标 |
 
 探索录制工具：
 
@@ -448,6 +453,37 @@ Content-Type: application/json
 ```
 
 当前任务中心已读取 SQLite、本地交付目录和 ADB 设备状态，并提供无线调试配对、连接、设备断开和运行取消按钮；任务启动/停止按钮和实时日志流尚未实现。页面仍保留快速开始说明。
+
+## OCR 文本定位
+
+当前 OCR 使用 Windows 内置 `Windows.Media.Ocr`，适用于 Android 截图或本地 PNG：
+
+```text
+phone_ocr_image({ imagePath: "D:/evidence/screenshot.png" })
+phone_ocr_screenshot({ serial: "192.168.1.20:5555" })
+phone_ocr_tap_text({ text: "计算", serial: "192.168.1.20:5555" })
+```
+
+实现：
+
+- `scripts/ocr-windows.ps1` 调用 Windows OCR。
+- OCR 返回文本、逐行文本、每个词的坐标和宽高。
+- 匹配时会忽略空白字符，支持中文 OCR 常见的“计 算”这类分词。
+- 点击按词级边界计算中心，而不是整行中心。
+- 支持 `exact`、`index` 和 `serial` 参数。
+
+限制：
+
+- 仅在 Windows 上可用，需要系统安装对应的 OCR 语言包（当前机器为 `zh-Hans-CN`）。
+- 当前是独立 OCR 工具，尚未自动接入 `phone_tap_text` 的失败回退。
+- 不替代 `phone_assert_text` 的等待/轮询断言流程。
+- 分辨率、缩放、模糊文字和复杂背景会降低准确率。
+
+本地验证：
+
+```powershell
+pnpm exec tsx scripts/ocr-demo.ts [imagePath] [text]
+```
 
 ## 操作缓存与快速点击
 
@@ -752,6 +788,7 @@ pnpm exec tsx scripts/defect-demo.ts       # 创建并确认一个缺陷生命�
 pnpm exec tsx scripts/performance-demo.ts  # 真机采集包级性能快照
 pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 pnpm exec tsx scripts/dashboard-demo.ts       # 读取真实数据的任务中心汇总
+pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OCR
 ```
 
 这些脚本默认使用 `.tools/platform-tools/adb`；通过环境变量 `ADB_PATH`、`DEVICE`、`ADB_TIMEOUT_MS` 可以覆盖。
@@ -762,7 +799,7 @@ pnpm exec tsx scripts/dashboard-demo.ts       # 读取真实数据的任务中�
 - 配对码、ADB 密钥、测试账号密码不通过模型工具参数传递。
 - 点击/滑动/按键属于设备控制能力，测试时应使用测试设备和测试账号。
 - 本阶段尚未实现支付/消息等危险动作的完整业务级门禁；不要在含真实支付、私人消息或重要数据的主用手机上运行自动化。
-- 当前 `phone_tap_text` 依赖 Android UI 层级；微信 WebView 或某些自绘页面可能暴露的信息有限，后续会用视觉模型/OCR/OpenCV 路由补充。
+- 当前 `phone_tap_text` 依赖 Android UI 层级；微信 WebView 或某些自绘页面可能暴露的信息有限，可使用 `phone_ocr_tap_text`，后续再把 OCR 自动接入 `tapText` 回退链。
 - `phone_input_text` 的基础模式不要用于敏感密码输入，除非你已确认本地设备与测试环境安全。
 
 ## 版本与变更
@@ -785,3 +822,4 @@ pnpm exec tsx scripts/dashboard-demo.ts       # 读取真实数据的任务中�
 - `v0.9.0`：新增客户端无线调试配对/连接表单、Host 设备操作接口、任务中心设备列表和 mDNS 发现展示。
 - `v0.9.1`：新增客户端设备断开按钮、最近运行取消按钮和 Host 任务取消接口。
 - `v0.10.0`：新增 `phone_run_case_multi` 多设备并发执行同一用例。
+- `v0.11.0`：新增 Windows 内置 OCR、截图 OCR 和按 OCR 文本点击工具。
