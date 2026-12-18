@@ -1,9 +1,284 @@
-# dsh-plugin-ai-phone-qa
+# DSH Mobile QA
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**、**客户端无线调试配对/连接/断开、任务取消与设备状态展示**、**多设备并发执行同一用例**、**Windows 内置 OCR 文本定位与点击**、**UI 不可用时的自动 OCR 回退**，以及 **基于 WebDriverAgent 的 iOS 节点客户端**。
+> DeepSeek Harness（DSH）的 AI 真机测试插件
 
-插件包名：`dsh-plugin-ai-phone-qa`  
-Cordis 插件 id：`ai-phone-qa`  
+**DSH Mobile QA** 将 Android ADB 与 iOS WebDriverAgent 设备控制、YAML 用例执行与探索录制、缺陷与需求追踪、性能和覆盖率采集、Windows OCR 自动回退、多设备并发执行以及客户交付包生成，整合到 DSH 原生工具机制和 Web 设置页中。测试团队可以通过自然语言驱动 Harness Agent 连接设备、执行用例、留存失败证据、沉淀缺陷并生成 Word/Excel/ZIP 交付物。
+
+插件本身**不内置大模型**，而是复用 DSH 的 Agent、模型、会话和工具机制；使用前需要在 DSH profile 中配置可用的模型。
+
+当前状态：
+
+- Android 真机链路已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上完成真实设备验证。
+- Windows OCR 已在真实 Android 截图上验证，并接入 `tapText` 的自动回退链。
+- iOS 已实现 WebDriverAgent 客户端和状态/截图/点击工具，尚未在真实 iOS 设备上验证。
+- 仓库持续维护中；当前插件版本为 `0.13.0`。
+
+基本信息：
+
+- 插件包名：`dsh-plugin-ai-phone-qa`
+- Cordis 插件 id：`ai-phone-qa`
+- 仓库：<https://gitee.com/wangYi66666/dsh-mobile-qa>
+- 许可证：[Apache-2.0](LICENSE)
+- 工具数量：52 个
+
+## 项目简介
+
+DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试开发、交付工程师和项目团队，主要解决以下问题：
+
+- 让 AI 能直接操作真实 Android 设备，并保留每一步的截图、UI XML 和 logcat 证据。
+- 让探索过程可以自动沉淀为可重复执行的 YAML 测试用例。
+- 让测试执行、缺陷、需求、性能、覆盖率和客户交付物形成一条可追踪的链路。
+- 通过 DSH 客户端设置页提供设备连接、任务中心、配对/断开、取消运行等可视化操作。
+- 在 UI dump 不稳定时，通过视觉缓存、`resourceId` 自愈和 Windows OCR 回退提高真机自动化稳定性。
+
+它不是一个独立的测试平台，也不是一个内置 AI 模型的产品：**它是 DSH 的插件包**，依赖 DSH 提供模型、会话和工具运行时。当前 iOS 部分属于 WebDriverAgent 客户端基础能力，尚未接入统一运行数据库和交付包。
+
+## 前置条件
+
+| 前置条件 | 要求 |
+|---|---|
+| DeepSeek Harness | 已安装 DSH，并且对应 profile 能正常使用模型 |
+| DSH 版本 | 当前开发和验证版本为 `0.2.1-rc.5`，包声明 `engines.dsh` 为 `>=0.2.1-rc.5 <0.3.0` |
+| 模型 | 插件不包含模型；必须由 DSH profile 提供可用的模型和凭据 |
+| Node.js | Node.js 20 或更新版本；源码开发和打包还需要 pnpm |
+| Android | Android 真机，已开启开发者选项和 USB/无线调试，并授权测试电脑 |
+| ADB | Google 官方 Android Platform Tools；开发环境使用 ADB 37.0.3 |
+| Windows OCR（可选） | Windows 10/11，系统已安装 OCR 语言包；当前验证语言为 `zh-Hans-CN` |
+| iOS（可选） | 自行启动并签名 WebDriverAgent，且插件可访问其 HTTP 端口 |
+| 白盒覆盖率（可选） | 被测试项目已安装覆盖率工具并生成 `coverage-summary.json` |
+| 测试账号 | 仅使用授权测试设备和测试账号，避免在含真实支付或私人数据的设备上运行 |
+
+## 环境要求
+
+| 组件 | 开发/验证环境 |
+|---|---|
+| 操作系统 | Windows 10/11；当前核心和 ADB 逻辑基于 Node，但 OCR 依赖 Windows，iOS 依赖 WebDriverAgent |
+| Node.js | 开发环境使用 Node 20+，DSH 运行时自带 Node |
+| DSH | `0.2.1-rc.5` |
+| Android | Android 17 / HyperOS 4.0.6 真机验证通过 |
+| ADB | Google Platform Tools 37.0.3 |
+| OCR | Windows 内置 OCR，`zh-Hans-CN` 语言包 |
+| iOS | WebDriverAgent HTTP 服务；尚未真机验证 |
+| 存储 | 截图、UI XML、日志、运行数据库和交付包默认保存在 `dataDir` |
+
+> 下面的报告和脚本示例中出现的 `D:\ai-phone-qa` 是开发机工作区路径；部署时请替换为你自己的项目目录。
+
+## 功能清单
+
+### 设备控制与证据
+
+- 原生 DSH 插件，通过 Cordis 工具机制注册 52 个工具。
+- 自动查找 Google ADB Platform Tools；支持列出设备、发现 mDNS 无线调试服务、连接/断开设备。
+- 读取设备型号、系统、SDK、分辨率、密度。
+- 截取真机屏幕保存为 PNG；导出 UI 层级 XML，提取文本、描述、ID、边界和中心点。
+- 坐标点击、按文本/描述点击、滑动、按键、ASCII 文本输入。
+- 启动应用、读取当前前台应用和 Activity、采集 logcat。
+- iOS 通过外部 WebDriverAgent 提供状态、截图和按文本点击。
+
+### 用例与执行
+
+- YAML 用例解析和 Zod 校验，支持变量插值。
+- 执行启动应用、点击、文本点击、滑动、输入、按键、等待、文本断言、前台应用断言和截图。
+- 步骤重试；失败时自动保存截图、UI XML、logcat 证据。
+- SQLite（sql.js/WASM）持久化 Run、步骤结果、证据、缺陷、性能样本、需求和覆盖率快照。
+- 支持同步运行、后台运行、运行状态查询、运行列表、取消请求和最多 8 台设备的并发执行。
+
+### 录制与用例生成
+
+- 探索录制：开始草稿后，成功操作和断言自动追加到草稿，结束时可生成 YAML 用例。
+- 录制草稿要求至少一个文本或应用断言，避免产生没有预期结果的用例。
+- 可从需求文件生成未覆盖需求的用例草稿，支持后续编辑。
+- 支持 YAML、JSON、Markdown、文本、DOCX 和 PDF 需求导入。
+
+### 缺陷、需求、性能与覆盖率
+
+- 缺陷管理：手建、从失败运行生成、指纹去重、失败证据关联、P0–P3 严重等级、生命周期状态和交付包集成。
+- 性能采集：通过 dumpsys 获取包级 PSS/RSS/Swap、CPU、帧/Janky 和帧/GPU 百分位，并持久化样本。
+- 白盒覆盖率：导入 `coverage-summary.json`；可选执行被测试项目 `package.json` 中的白名单脚本，成功后自动导入覆盖率。
+- 需求追踪矩阵和覆盖率报告整合到交付包。
+
+### 客户交付与客户端
+
+- 生成 Word 测试计划/总结报告、Excel 测试用例/执行记录/缺陷清单/需求矩阵/性能/覆盖率数据、YAML 自动化脚本、证据附件和 ZIP。
+- 客户端设置页：任务中心、设备状态、最近运行、缺陷、交付物、ADB 设备信息。
+- 无线调试配对/连接/断开、运行取消和设备操作表单。
+- 配对码只通过浏览器本地表单或终端脚本输入，不进入模型上下文。
+
+### 稳定性与自愈
+
+- `tapText` 视觉缓存：基于前台 Activity 和截图平均哈希，避免重复执行相同点击。
+- 缓存 `resourceId` 自愈：文本标签消失时，可在唯一匹配节点上恢复点击。
+- Windows OCR 文本定位：按 OCR 词/行边界点击。
+- UI dump 失败或文本缺失时自动走 OCR 回退，并保留原始错误根因。
+
+### 真机验证记录
+
+已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：
+
+- 设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取和 logcat 采集。
+- 用例 `TC-CALC-001`（7×8=56）9 步全部通过。
+- 录制生成的 `TC-REC-CALC-001` 可重新执行并通过。
+- Windows OCR 在真实截图上识别并定位“计算”和“56”。
+
+## 注意事项
+
+- **只在授权测试设备上运行**；不要在主用手机、真实支付、私人消息或重要数据上运行自动化。
+- **配对码不要发给模型或粘贴到聊天**。请使用 DSH 设置页的本地配对表单，或本地 `pnpm pair:device` 脚本。
+- **插件不包含模型**。没有可用的 DSH 模型时，AI 无法自动规划并调用这些工具；只能在人工或脚本层直接调用。
+- **OCR 仅支持 Windows**，依赖系统 OCR 语言包；屏幕分辨率、缩放、模糊和复杂背景会影响识别准确率。
+- **iOS 需要用户自行安装、签名和启动 WebDriverAgent**。当前 iOS 仅覆盖 WDA 基础工具，尚未接入统一 RunStore、交付包和真机验证。
+- **白盒测试会执行被测试项目 `package.json` 中的白名单脚本**；只对你信任的项目开启，并确认脚本不会执行危险操作。
+- **自动化结果需要人工复核**。截图、UI XML、logcat 和性能数据应结合业务场景判断，不应把识别或断言结果直接当作最终质量结论。
+- 测试数据、截图和交付包会写入 `dataDir`；提交代码前请清理或忽略真实设备地址、账号、证据和交付物。
+- 许可证为 Apache-2.0；分发时请保留 `LICENSE` 和版权/归属声明。
+
+## 使用教程
+
+### 1. 获取插件
+
+**方式 A：使用发布包（推荐给测试使用者）**
+
+维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-plugin-ai-phone-qa-0.13.0.tgz`，并将其上传到 Gitee Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
+
+**方式 B：从源码构建**
+
+```powershell
+git clone git@gitee.com:wangYi66666/dsh-mobile-qa.git
+cd dsh-mobile-qa
+pnpm install
+pnpm build
+pnpm pack --pack-destination dist
+```
+
+然后安装到 DSH profile：
+
+```powershell
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-plugin-ai-phone-qa-0.13.0.tgz
+```
+
+> `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-plugin-ai-phone-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。
+
+### 2. 配置插件
+
+在对应 profile 的 `cordis.patch.yml` 中添加：
+
+```yaml
+- id: ai-phone-qa
+  name: dsh-plugin-ai-phone-qa
+  config:
+    adbPath: 'C:\Android\platform-tools\adb.exe'
+    dataDir: 'C:\ai-phone-qa-data'
+    casesDir: 'C:\ai-phone-qa-data\cases'
+    deliverablesDir: 'C:\ai-phone-qa-data\deliverables'
+    requirementsDir: 'C:\ai-phone-qa-data\requirements'
+    tapTextCache: true
+    iosWdaBaseUrl: 'http://127.0.0.1:8100'
+```
+
+只使用 Android 时，最少需要正确配置 `adbPath`；其余配置会使用默认值。Windows OCR 不需要单独配置，截图回退时会自动调用系统 OCR。
+
+### 3. 启动 DSH
+
+```powershell
+dsh --profile my-phone-qa
+```
+
+如果使用 DSH Web profile，也可以启动一个带 token 的本地 Web 实例：
+
+```powershell
+dsh --profile my-phone-qa --no-open --port 0
+```
+
+> 对应 profile 必须已经配置可用的 DSH 模型/凭据；插件不会提供模型。若使用桌面 DSH，安装到 `desktop` profile 后需要重启客户端。
+
+打开输出的本地 URL，在 **设置 → AI 真机测试** 查看插件设置页和任务中心。
+
+### 4. 连接 Android 设备
+
+1. 手机开启开发者选项和 USB 调试或无线调试。
+2. 如果使用 USB，连接数据线并在手机上授权测试电脑。
+3. 如果使用无线调试，在手机设置里打开“使用配对码配对”，通过设置页的配对表单输入地址和配对码，再连接设备。
+4. 在测试会话中先用只读工具确认状态：
+
+```text
+phone_health_check
+phone_list_devices
+```
+
+如需查看活动窗口或设备画面，可继续调用：
+
+```text
+phone_current_app
+phone_screenshot
+```
+
+### 5. 准备测试用例
+
+仓库提供示例用例：
+
+```text
+cases/calculator-7x8.yaml
+```
+
+该示例针对小米计算器 `com.miui.calculator`，其他品牌请复制后修改包名和文本定位条件。也可以使用探索录制功能，从零生成自己的 YAML：
+
+```text
+phone_case_draft_start
+phone_tap_text
+phone_case_draft_finish
+```
+
+录制期间只记录成功操作；结束时至少需要一个文本或应用断言。
+
+### 6. 运行第一个用例
+
+```text
+phone_validate_case({ "casePath": "calculator-7x8.yaml" })
+phone_run_case({ "casePath": "calculator-7x8.yaml" })
+```
+
+运行完成后可以查询：
+
+```text
+phone_get_run_status({ "runId": "..." })
+phone_list_runs
+```
+
+后台运行可使用 `phone_start_run`，取消可使用 `phone_cancel_run`。客户端任务中心也提供最近运行和取消按钮。
+
+### 7. 查看证据和生成交付包
+
+每次运行会留下步骤结果、截图、UI XML、logcat 等证据。生成交付包：
+
+```text
+phone_generate_deliverables
+```
+
+交付包包含测试计划/总结 Word、用例/执行记录/缺陷/需求/性能/覆盖率 Excel、YAML 脚本、证据附件和 ZIP。生成后会返回本机路径。
+
+### 8. 可选能力
+
+- **OCR**：先调用 `phone_ocr_screenshot` 查看识别结果，再调用 `phone_ocr_tap_text` 按识别文本点击。
+- **多设备**：`phone_run_case_multi` 在相同用例上并发运行最多 8 台 Android 设备。
+- **白盒**：`phone_import_coverage` 导入覆盖率；`phone_run_project_tests` 执行项目白名单测试脚本。
+- **iOS**：启动 WebDriverAgent 并配置 `iosWdaBaseUrl` 后，使用 `ios_wda_status`、`ios_wda_screenshot`、`ios_wda_tap_text`。
+
+## 当前限制
+
+当前 Android 测试链路已经可以实际使用；以下能力仍在持续完善：
+
+- 客户端任务启动/停止按钮和实时日志流。
+- AI 自动设计完整测试用例集（当前支持探索录制和需求草稿生成）。
+- 页面关系图、选择器沉淀和完整的点击失败撤销/重试自愈状态机。
+- 后台运行断点恢复、暂停/继续的完整协作式状态机。
+- 缺陷状态转换的强制规则、去重人工审核和修复后自动回归关联。
+- 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
+- 覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
+- 真实 iOS 设备验证和 iOS 统一运行数据库/交付包集成。
+- 真机视频录制（当前提供截图、UI XML 和 logcat）。
+
+## 报告
+
 完整开发计划：[docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)  
 Phase 1 实现与真机验证报告：[docs/PHASE1_REPORT.md](docs/PHASE1_REPORT.md)  
 Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)  
@@ -18,56 +293,6 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 多设备执行报告：[docs/MULTI_DEVICE_REPORT.md](docs/MULTI_DEVICE_REPORT.md)  
 OCR 报告：[docs/OCR_REPORT.md](docs/OCR_REPORT.md)  
 iOS WebDriverAgent 报告：[docs/IOS_WDA_REPORT.md](docs/IOS_WDA_REPORT.md)
-
-## 当前能力
-
-- 原生 DeepSeek Harness 插件（通过 DSH 的 Cordis 工具机制注册工具，不依赖外部 Web 服务）。
-- 自动使用 Google 官方 ADB Platform Tools。
-- 列出设备、发现 mDNS 无线调试服务、连接/断开无线设备。
-- 读取设备型号、系统、SDK、分辨率、密度。
-- 截取真机屏幕并保存为 PNG 证据。
-- 导出 UI 层级 XML，提取可点击文本、描述、ID、边界和中心点。
-- 按屏幕坐标点击。
-- 通过可见文本/描述定位并点击 UI 元素。
-- 滑动、按键、ASCII 文本输入。
-- 启动应用，读取当前前台应用和 Activity。
-- 采集最近 logcat 并保存为日志证据。
-- YAML 测试用例解析和 Zod 校验，支持变量插值。
-- 顺序执行动作：启动应用、点击、文本点击、滑动、输入、按键、等待、文本断言、前台应用断言、截图。
-- 步骤重试、失败截图/UI/logcat 自动取证。
-- SQLite（sql.js/WASM）持久化 Run、步骤结果和证据。
-- 前台同步运行、后台运行、运行状态查询、运行列表和取消请求。
-- 探索录制：调用 `phone_case_draft_start` 后，成功的手机操作和断言会自动追加到草稿，`phone_case_draft_finish` 可校验并生成 YAML 用例。
-- 录制草稿强制要求至少一个文本/应用断言，避免生成没有预期结果的用例。
-- 客户交付包：读取用例库和运行记录，生成 Word 测试计划/总结报告、Excel 测试用例/执行记录/缺陷清单/需求矩阵、YAML 自动化脚本、证据附件和 ZIP。
-- 缺陷管理：手建缺陷、从失败运行生成缺陷、指纹去重、失败证据关联、严重等级、生命周期状态和交付包集成。
-- 性能采集：从 dumpsys 采集包级 PSS/RSS/Swap、CPU、帧/Janky 和帧/GPU 百分位，持久化样本并生成交付报告（明确包级归因限制）。
-
-已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取、logcat 采集，第一条 YAML 用例 `TC-CALC-001`（7×8=56）完整通过（9 步、约 17 秒）；录制探索生成的 `TC-REC-CALC-001` 也通过该用例文件重新执行成功（9 步）。
-
-## 尚未包含
-
-当前已完成无界面核心和首版运行引擎，以下仍属于后续阶段：
-
-- 客户端任务启动/停止按钮和实时日志流。
-- AI 自行设计并补充完整测试用例集（当前已将探索操作录制为 YAML）。
-- 页面关系图、选择器沉淀和更完整的自愈状态机（当前已实现视觉缓存、resourceId 自愈和 UI dump 回退）。
-- 后台运行断点恢复、暂停/继续的完整协作式状态机。
-- BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
-- 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
-- 由 AI/测试人员完善需求用例草稿（当前已支持生成可编辑骨架和占位断言）。
-- 覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
-- iOS 真机验证（WebDriverAgent 客户端已实现，尚未在真实 iOS 设备上验证）、任务启动/停止和实时日志。
-- 任务启动/停止、实时日志和完整自愈状态机。
-- 真机视频录制（当前提供截图、UI XML 和 logcat）。
-
-## 环境要求
-
-- Windows 10/11（当前率先支持 Windows；核心基于 Node，后续扩展 macOS/Linux）。
-- Node.js 20 或更新版本。
-- DeepSeek Harness 0.2.1-rc.5（开发依赖锁定到本版本）。
-- Android 真机，建议使用测试设备和测试账号。
-- Google 官方 Android Platform Tools。
 
 ## 开发和测试
 
