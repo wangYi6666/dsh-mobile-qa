@@ -39,7 +39,7 @@ export function createCaseDraftTools(service: CaseDraftService) {
   return [
     defineTool({
       name: 'phone_generate_case_drafts',
-      description: 'Generate editable YAML test case skeletons for uncovered requirements. Drafts contain placeholder steps/assertions and must be completed by AI or a tester before execution.',
+      description: 'Generate editable YAML test case skeletons for uncovered requirements. Drafts contain placeholder steps and assertions that must be completed before execution.',
       parameters: {
         requirementIds: {
           type: 'array',

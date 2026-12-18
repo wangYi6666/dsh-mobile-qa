@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCaseYaml, resolveCaseVariables } from '../src/cases.js';
+import { caseExpectedResults, formatCaseTestSteps, parseCaseYaml, resolveCaseVariables } from '../src/cases.js';
 
 const yamlCase = `
 id: TC-CALC-001
@@ -97,5 +97,26 @@ steps:
     packageName: not a package
 `),
     ).toThrow(/validation/i);
+  });
+
+  it('formats human-readable document steps and expected results', () => {
+    const testCase = parseCaseYaml(`
+id: TC-DOC
+name: 文档示例
+steps:
+  - action: sleep
+    ms: 100
+  - action: tap
+    description: 点击搜索框
+    expected: 搜索框获得焦点
+    x: 1
+    y: 2
+  - action: assertText
+    text: 结果
+`);
+    expect(formatCaseTestSteps(testCase.steps)).toBe('1. 点击搜索框');
+    expect(caseExpectedResults(testCase)).toContain('搜索框获得焦点');
+    expect(caseExpectedResults({ ...testCase, steps: testCase.steps.filter((step) => step.action === 'assertText') }))
+      .toContain('页面出现文本「结果」');
   });
 });

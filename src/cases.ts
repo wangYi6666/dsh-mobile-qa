@@ -11,6 +11,7 @@ const positiveInt = z.number().int().positive();
 
 const commonShape = {
   description: z.string().optional(),
+  expected: z.string().optional(),
   timeoutMs: positiveInt.optional(),
   retry: z.number().int().min(0).max(10).default(0),
   retryDelayMs: nonNegativeInt.max(60_000).default(250),
@@ -193,27 +194,29 @@ export function resolveCaseVariables(testCase: TestCase): TestCase {
 }
 
 export function formatCaseStep(step: CaseStep): string {
+  const description = step.description?.trim();
+  if (description) return description;
   switch (step.action) {
     case 'startApp':
       return `启动应用 ${step.packageName}${step.activity ? ` (${step.activity})` : ''}`;
     case 'tap':
-      return `点击坐标 (${step.x}, ${step.y})`;
+      return '点击屏幕';
     case 'tapText':
-      return `点击文本/描述「${step.text}」${step.exact ? '（精确匹配）' : ''}${step.index !== undefined ? `，索引 ${step.index}` : ''}`;
+      return `点击「${step.text}」`;
     case 'swipe':
-      return `从 (${step.x1}, ${step.y1}) 滑动到 (${step.x2}, ${step.y2})`;
+      return '滑动屏幕';
     case 'inputText':
-      return `输入文本「${step.text}」`;
+      return `输入「${step.text}」`;
     case 'keyEvent':
-      return `发送按键 ${step.key}`;
+      return `按下 ${step.key} 键`;
     case 'assertText':
-      return `断言文本${step.exact ? '精确等于' : '包含'}「${step.text}」`;
+      return `页面出现文本「${step.text}」`;
     case 'assertApp':
-      return `断言前台应用为 ${step.packageName}`;
+      return `前台应用为 ${step.packageName}`;
     case 'sleep':
-      return `等待 ${step.ms} ms`;
+      return '等待片刻';
     case 'screenshot':
-      return '截图并保存证据';
+      return '记录页面截图';
   }
 }
 
@@ -221,13 +224,25 @@ export function formatCaseSteps(steps: CaseStep[]): string {
   return steps.map((step, index) => `${index + 1}. ${formatCaseStep(step)}`).join('\n');
 }
 
+const DOCUMENT_HIDDEN_ACTIONS = new Set<CaseStep['action']>(['sleep', 'screenshot', 'assertApp', 'assertText']);
+
+export function formatCaseTestSteps(steps: CaseStep[]): string {
+  const visibleSteps = steps.filter((step) => !DOCUMENT_HIDDEN_ACTIONS.has(step.action));
+  return visibleSteps.map((step, index) => `${index + 1}. ${formatCaseStep(step)}`).join('\n');
+}
+
 export function caseExpectedResults(testCase: TestCase): string {
+  const declared = testCase.steps
+    .map((step) => step.expected?.trim())
+    .filter((value): value is string => Boolean(value));
+  if (declared.length > 0) {
+    return declared.map((value) => `- ${value}`).join('\n');
+  }
   const assertions = testCase.steps.filter(
-    (step): step is Extract<CaseStep, { action: 'assertText' | 'assertApp' }> =>
-      step.action === 'assertText' || step.action === 'assertApp',
+    (step): step is Extract<CaseStep, { action: 'assertText' }> => step.action === 'assertText',
   );
-  if (assertions.length === 0) return '无显式断言';
-  return assertions.map((step, index) => `${index + 1}. ${formatCaseStep(step)}`).join('\n');
+  if (assertions.length === 0) return '';
+  return assertions.map((step) => `- 页面出现文本「${step.text}」`).join('\n');
 }
 
 export function caseSummary(testCase: TestCase) {

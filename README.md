@@ -594,7 +594,7 @@ steps:
 | `sleep` | `ms` | 等待 |
 | `screenshot` | 无 | 截图并保存证据 |
 
-步骤通用字段：`description`、`timeoutMs`、`retry`、`retryDelayMs`。
+步骤通用字段：`description`、`expected`、`timeoutMs`、`retry`、`retryDelayMs`。`description` 和 `expected` 用于生成面向人的测试用例文档：`description` 作为测试步骤，`expected` 作为该步骤的预期结果；未填写 `expected` 时，测试用例文档的预期结果取自 `assertText` 步骤。
 
 ## 探索录制自动生成 YAML
 
@@ -1006,7 +1006,7 @@ phone_generate_deliverables({
 生成目录示例：
 
 ```text
-商城小程序_AI真机测试交付包_v1.0.0/
+商城小程序_测试交付包_v1.0.0/
 ├── 01_测试计划.docx
 ├── 02_测试用例.xlsx
 ├── 03_测试执行记录.xlsx
@@ -1022,11 +1022,11 @@ phone_generate_deliverables({
 
 同时会生成一个同名 `.zip` 包。
 
-边界说明：
+说明：
 
-- 缺陷清单优先使用数据库中的持久化缺陷（包含人工创建、从失败步骤创建和状态更新）；对于尚未持久化的失败步骤，会补充状态为“待确认”的自动候选。交付前仍需人工审核和定级。
+- 缺陷清单优先使用数据库中的持久化缺陷（包含手工创建、从失败步骤创建和状态更新）；尚未持久化的失败步骤会补充状态为“待确认”的记录。
 - 需求追踪矩阵合并已导入需求和用例的 `requirementIds`；未填写该字段的用例会显示为“未关联需求”。
-- 测试用例和总结报告是自动生成的交付草稿，仍需测试负责人审核。
+- 测试用例文档使用步骤的 `description` 生成“测试步骤”，使用 `expected`（或 `assertText`）生成“预期结果”；`sleep`、`screenshot`、`assertApp`、`assertText` 属于执行细节，不出现在“测试步骤”中。文档标题和内容均为面向测试人员的正式表述，不包含工具、生成方式或审核提示。
 - 性能报告和覆盖率报告仅在已导入性能样本/覆盖率快照时生成。
 - 当前交付包不包含 iOS 运行结果；iOS WebDriverAgent 工具尚未接入 Android Run 数据库。
 

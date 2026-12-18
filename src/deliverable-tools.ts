@@ -45,7 +45,7 @@ export function createDeliverableTools(service: DeliverableToolApi) {
       name: 'phone_generate_deliverables',
       description: 'Generate a client delivery package from YAML test cases and persisted runs: test plan, test cases, execution records, defect candidates, summary report, requirement matrix, automation cases, evidence and a ZIP archive.',
       parameters: {
-        projectName: { type: 'string', description: 'Project display name for the delivery package. Defaults to AI 真机测试项目.' },
+        projectName: { type: 'string', description: 'Project display name for the delivery package. Defaults to 测试项目.' },
         version: { type: 'string', description: 'Project/test version for the package. Defaults to v1.0.' },
         runIds: {
           type: 'array',

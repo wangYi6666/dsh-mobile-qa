@@ -88,7 +88,7 @@ describe('DefectService', () => {
       stepIndex: 2,
       source: 'run',
     });
-    expect(first.defect.expected).toContain('断言文本');
+    expect(first.defect.expected).toContain('页面出现文本');
     expect(first.defect.steps).toContain('启动应用 com.example.app');
     expect(first.defect.evidence).toContain('D:/evidence/failure.png');
 

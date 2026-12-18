@@ -211,7 +211,7 @@ export class DefectService {
         title,
         ...(input.description
           ? { description: input.description }
-          : { description: `由运行 ${run.id} 的失败步骤自动生成。` }),
+          : { description: `由执行记录 ${run.id} 的失败步骤生成。` }),
         severity,
         status,
         caseId: run.caseId,
@@ -223,7 +223,7 @@ export class DefectService {
         actual: failedStep.message ?? '步骤失败，未提供错误信息',
         steps,
         evidence: [...new Set(evidence)],
-        analysis: '由自动化失败步骤生成，需人工复现确认根因和严重等级。',
+        analysis: '由失败步骤生成，需复现确认根因和严重等级。',
         source: 'run',
         fingerprint,
       },

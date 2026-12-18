@@ -5,8 +5,8 @@ import { access, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/p
 import path from 'node:path';
 import {
   caseExpectedResults,
-  formatCaseStep as formatStep,
   formatCaseSteps as formatSteps,
+  formatCaseTestSteps,
   parseCaseYaml,
   type TestCase,
 } from './cases.js';
@@ -186,6 +186,53 @@ async function addDocumentParagraphs(children: Paragraph[], paragraphs: string[]
   for (const text of paragraphs) children.push(new Paragraph({ text }));
 }
 
+const RUN_STATUS_LABELS: Record<string, string> = {
+  running: '执行中',
+  passed: '通过',
+  failed: '未通过',
+  cancelled: '已取消',
+  interrupted: '已中断',
+};
+
+const STEP_STATUS_LABELS: Record<string, string> = {
+  passed: '通过',
+  failed: '未通过',
+  skipped: '跳过',
+};
+
+function runStatusLabel(status: string): string {
+  return RUN_STATUS_LABELS[status] ?? status;
+}
+
+function stepStatusLabel(status: string): string {
+  return STEP_STATUS_LABELS[status] ?? status;
+}
+
+const CASE_TYPE_LABELS: Record<string, string> = {
+  functional: '功能',
+  smoke: '冒烟',
+  regression: '回归',
+  ui: '界面',
+  boundary: '边界',
+  negative: '异常',
+  performance: '性能',
+};
+
+const CASE_SOURCE_LABELS: Record<string, string> = {
+  recorder: '录制',
+  'requirement-draft': '需求草稿',
+  manual: '手工',
+};
+
+function caseTypeLabel(type: string): string {
+  return CASE_TYPE_LABELS[type] ?? type;
+}
+
+function caseSourceLabel(source: string | undefined): string {
+  if (!source) return '';
+  return CASE_SOURCE_LABELS[source] ?? source;
+}
+
 async function writeTestPlanDocx(
   filePath: string,
   input: {
@@ -199,23 +246,22 @@ async function writeTestPlanDocx(
   },
 ): Promise<void> {
   const children: Paragraph[] = [];
-  children.push(new Paragraph({ text: `${input.projectName} AI 真机测试计划`, heading: HeadingLevel.TITLE }));
+  children.push(new Paragraph({ text: `${input.projectName} 测试计划`, heading: HeadingLevel.TITLE }));
   children.push(new Paragraph({ text: `项目版本：${input.version}` }));
   children.push(new Paragraph({ text: `生成时间：${input.generatedAt}` }));
-  children.push(new Paragraph({ text: '生成工具：DeepSeek Harness dsh-mobile-qa 插件' }));
 
   children.push(new Paragraph({ text: '1. 测试目标', heading: HeadingLevel.HEADING_1 }));
   await addDocumentParagraphs(children, [
-    '使用 AI 真机测试插件对 Android 真机上的目标应用/微信小程序执行功能、异常、UI 和回归测试。',
-    '测试过程自动记录操作步骤、运行结果和证据，并据此生成测试用例及交付文档。',
-    '本计划中的自动生成内容需要测试人员结合需求、业务规则和实际环境审核。',
+    '对 Android 真机上的目标应用/微信小程序执行功能、异常、UI 和回归测试。',
+    '测试过程记录操作步骤、运行结果和证据，并据此整理测试用例及测试文档。',
   ]);
 
   children.push(new Paragraph({ text: '2. 测试范围与用例', heading: HeadingLevel.HEADING_1 }));
   const typeCounts = new Map<string, number>();
   const priorityCounts = new Map<string, number>();
   for (const testCase of input.cases) {
-    typeCounts.set(testCase.type, (typeCounts.get(testCase.type) ?? 0) + 1);
+    const typeLabel = caseTypeLabel(testCase.type);
+    typeCounts.set(typeLabel, (typeCounts.get(typeLabel) ?? 0) + 1);
     priorityCounts.set(testCase.priority, (priorityCounts.get(testCase.priority) ?? 0) + 1);
   }
   await addDocumentParagraphs(children, [
@@ -226,7 +272,7 @@ async function writeTestPlanDocx(
   if (input.cases.length > 0) {
     for (const testCase of input.cases) {
       children.push(new Paragraph({
-        text: `${testCase.id} ${testCase.name}（${testCase.priority}/${testCase.type}）`,
+        text: `${testCase.id} ${testCase.name}（${testCase.priority}/${caseTypeLabel(testCase.type)}）`,
         bullet: { level: 0 },
       }));
     }
@@ -236,17 +282,17 @@ async function writeTestPlanDocx(
   const serials = [...new Set(input.runs.map((run) => run.serial).filter((value): value is string => Boolean(value)))];
   await addDocumentParagraphs(children, [
     `执行设备：${serials.length > 0 ? serials.join('，') : '尚未提供执行记录'}`,
-    '测试端：DeepSeek Harness + dsh-mobile-qa 插件 + Google ADB Platform Tools',
+    '测试端：Android 真机 + ADB 调试',
     '设备连接：Android 无线调试/USB 调试，设备需使用测试账号和测试数据。',
   ]);
 
   children.push(new Paragraph({ text: '4. 测试策略', heading: HeadingLevel.HEADING_1 }));
   await addDocumentParagraphs(children, [
-    'AI 探索：由 AI 通过截图、UI 层级和文本定位理解页面，执行探索流程。',
-    '录制沉淀：成功操作和断言可录制为 YAML 用例，供后续重复执行。',
-    '自动回归：使用 YAML 用例驱动真实设备执行，记录步骤状态和证据。',
+    '功能验证：按业务流程逐项验证页面展示与交互。',
+    '用例沉淀：将验证步骤整理为 YAML 用例，用于重复执行。',
+    '回归测试：使用 YAML 用例驱动真机执行，记录步骤状态和证据。',
     '断言优先：测试用例应包含可观察的文本或前台应用断言，避免仅记录点击。',
-    '失败取证：失败步骤自动保存截图、UI 和 logcat，供人工复核。',
+    '失败取证：失败步骤保存截图、UI 和 logcat，供复核。',
   ]);
 
   children.push(new Paragraph({ text: '5. 测试执行与缺陷', heading: HeadingLevel.HEADING_1 }));
@@ -254,33 +300,30 @@ async function writeTestPlanDocx(
   for (const run of input.runs) runStatuses.set(run.status, (runStatuses.get(run.status) ?? 0) + 1);
   await addDocumentParagraphs(children, [
     `执行记录总数：${input.runs.length}`,
-    `运行状态分布：${[...runStatuses.entries()].map(([key, value]) => `${key}=${value}`).join('，') || '无'}`,
-    `缺陷候选数量：${input.defectCount}`,
-    '缺陷候选来自失败步骤，必须在交付前由测试人员确认、去重和定级。',
+    `运行状态分布：${[...runStatuses.entries()].map(([key, value]) => `${runStatusLabel(key)}=${value}`).join('，') || '无'}`,
+    `缺陷数量：${input.defectCount}`,
   ]);
 
   children.push(new Paragraph({ text: '6. 交付物', heading: HeadingLevel.HEADING_1 }));
   await addDocumentParagraphs(children, [
     '测试计划（本文件）',
-    '测试用例库（Excel）',
+    '测试用例（Excel）',
     '测试执行记录（Excel）',
-    '缺陷候选清单（Excel）',
+    '缺陷清单（Excel）',
     '测试总结报告（Word）',
     '需求追踪矩阵（Excel）',
-    'YAML 自动化用例和测试证据附件',
+    'YAML 用例和测试证据附件',
   ]);
 
   children.push(new Paragraph({ text: '7. 风险与限制', heading: HeadingLevel.HEADING_1 }));
   await addDocumentParagraphs(children, [
     '本阶段尚未包含性能测试数据、白盒覆盖率、iOS 真机和多设备矩阵。',
-    'AI 和录制生成的用例需要审核；自动生成文件不替代测试负责人签核。',
-    '未覆盖的需求、未执行的用例和未确认的缺陷必须在交付说明中明确。',
-    ...input.warnings.map((warning) => `生成警告：${warning}`),
+    ...input.warnings.map((warning) => `警告：${warning}`),
   ]);
 
   const doc = new Document({
     creator: 'dsh-mobile-qa',
-    title: `${input.projectName} AI 真机测试计划`,
+    title: `${input.projectName} 测试计划`,
     sections: [{ children }],
   });
   await writeFile(filePath, await Packer.toBuffer(doc));
@@ -303,7 +346,7 @@ async function writeSummaryDocx(
   const passedRuns = runCounts.get('passed') ?? 0;
   const passRate = input.runs.length > 0 ? ((passedRuns / input.runs.length) * 100).toFixed(1) : '0.0';
 
-  children.push(new Paragraph({ text: `${input.projectName} AI 真机测试总结报告`, heading: HeadingLevel.TITLE }));
+  children.push(new Paragraph({ text: `${input.projectName} 测试总结报告`, heading: HeadingLevel.TITLE }));
   children.push(new Paragraph({ text: `项目版本：${input.version}` }));
   children.push(new Paragraph({ text: `生成时间：${input.generatedAt}` }));
 
@@ -313,26 +356,26 @@ async function writeSummaryDocx(
     `执行记录总数：${input.runs.length}`,
     `执行通过：${passedRuns}`,
     `执行通过率：${passRate}%`,
-    `运行状态分布：${[...runCounts.entries()].map(([key, value]) => `${key}=${value}`).join('，') || '无执行记录'}`,
-    `缺陷候选数量：${input.defects.length}`,
+    `运行状态分布：${[...runCounts.entries()].map(([key, value]) => `${runStatusLabel(key)}=${value}`).join('，') || '无执行记录'}`,
+    `缺陷数量：${input.defects.length}`,
   ]);
 
-  children.push(new Paragraph({ text: '2. 失败运行', heading: HeadingLevel.HEADING_1 }));
+  children.push(new Paragraph({ text: '2. 未通过的执行记录', heading: HeadingLevel.HEADING_1 }));
   const failedRuns = input.runs.filter((run) => run.status === 'failed');
   if (failedRuns.length === 0) {
-    await addDocumentParagraphs(children, ['本次选定的执行记录中没有失败运行。']);
+    await addDocumentParagraphs(children, ['本次测试没有未通过的执行记录。']);
   } else {
     for (const run of failedRuns) {
       children.push(new Paragraph({
-        text: `${run.caseId} ${run.caseName}（Run ${run.id}）：${run.error?.message ?? '运行失败'}`,
+        text: `${run.caseId} ${run.caseName}：${run.error?.message ?? '执行失败'}`,
         bullet: { level: 0 },
       }));
     }
   }
 
-  children.push(new Paragraph({ text: '3. 缺陷候选', heading: HeadingLevel.HEADING_1 }));
+  children.push(new Paragraph({ text: '3. 缺陷', heading: HeadingLevel.HEADING_1 }));
   if (input.defects.length === 0) {
-    await addDocumentParagraphs(children, ['本次选定范围内没有自动生成的缺陷候选。']);
+    await addDocumentParagraphs(children, ['本次测试未发现缺陷。']);
   } else {
     for (const defect of input.defects) {
       children.push(new Paragraph({
@@ -342,24 +385,22 @@ async function writeSummaryDocx(
     }
   }
 
-  children.push(new Paragraph({ text: '4. 结论与建议', heading: HeadingLevel.HEADING_1 }));
-  let conclusion = '本报告由工具自动生成，最终交付结论需要测试负责人审核。';
+  children.push(new Paragraph({ text: '4. 测试结论', heading: HeadingLevel.HEADING_1 }));
+  let conclusion = '本次测试执行记录全部通过。';
   if (input.runs.length === 0) {
-    conclusion = '当前没有测试执行记录，仅生成计划和用例资料，需执行测试后再补充结果。';
+    conclusion = '本次未包含测试执行记录，仅整理测试计划与测试用例。';
   } else if (failedRuns.length > 0) {
-    conclusion = '当前存在失败运行和缺陷候选，建议修复后重新执行并更新交付包。';
-  } else {
-    conclusion = '本次选定范围内的执行记录全部通过，但仍需人工审核用例覆盖、缺陷确认和未执行项。';
+    conclusion = '本次测试存在未通过的执行记录，建议修复后重新执行并更新报告。';
   }
-  await addDocumentParagraphs(children, [
-    conclusion,
-    '缺陷候选未经审核前不得作为已确认缺陷对外承诺。',
-    '性能测试、白盒测试、iOS 和多设备结果未包含在本报告中，除非后续版本另行生成。',
-  ]);
+  const conclusionParagraphs = [conclusion];
+  if (input.defects.length > 0 && failedRuns.length === 0) {
+    conclusionParagraphs.push(`另有已记录缺陷 ${input.defects.length} 项，建议跟进处理。`);
+  }
+  await addDocumentParagraphs(children, conclusionParagraphs);
 
   const doc = new Document({
     creator: 'dsh-mobile-qa',
-    title: `${input.projectName} AI 真机测试总结报告`,
+    title: `${input.projectName} 测试总结报告`,
     sections: [{ children }],
   });
   await writeFile(filePath, await Packer.toBuffer(doc));
@@ -421,7 +462,6 @@ async function writePerformanceReportDocx(
   await addDocumentParagraphs(children, [
     '微信小程序的性能不能直接等同于 com.tencent.mm 整个进程的性能。',
     '若需要精确的小程序启动、首屏和接口数据，应在小程序测试构建中接入 wx.getPerformance 和自定义埋点。',
-    '本报告未设置统一通过阈值；应结合需求、基线版本和多次采样的人工分析判断。',
     '建议在相同设备、相同页面场景、相同网络条件下重复采样后再比较版本。',
   ]);
 
@@ -505,7 +545,7 @@ async function writeCoverageReportDocx(
   children.push(new Paragraph({ text: `${input.projectName} 白盒覆盖率报告`, heading: HeadingLevel.TITLE }));
   children.push(new Paragraph({ text: `项目版本：${input.version}` }));
   children.push(new Paragraph({ text: `生成时间：${input.generatedAt}` }));
-  children.push(new Paragraph({ text: '数据来源：Istanbul/Jest/Vitest coverage-summary.json（插件仅导入，不执行项目测试）' }));
+  children.push(new Paragraph({ text: '数据来源：Istanbul/Jest/Vitest coverage-summary.json' }));
   children.push(new Paragraph({ text: '1. 覆盖率概览', heading: HeadingLevel.HEADING_1 }));
   if (input.snapshots[0]) {
     const latest = input.snapshots[0];
@@ -527,10 +567,9 @@ async function writeCoverageReportDocx(
       text: `${snapshot.projectName} / ${snapshot.capturedAt}：行 ${snapshot.lines.pct}%、语句 ${snapshot.statements.pct}%、函数 ${snapshot.functions.pct}%、分支 ${snapshot.branches.pct}%`,
     }));
   }
-  children.push(new Paragraph({ text: '3. 使用限制', heading: HeadingLevel.HEADING_1 }));
+  children.push(new Paragraph({ text: '3. 说明', heading: HeadingLevel.HEADING_1 }));
   await addDocumentParagraphs(children, [
-    '覆盖率数据来自项目自身的覆盖率工具。需要先在目标项目中选择测试框架并生成 json-summary reporter。',
-    '本插件当前不执行白盒项目测试，也没有设置覆盖率通过阈值。',
+    '覆盖率数据来自项目自身的覆盖率工具生成的 coverage-summary.json。',
     '整体覆盖率不能替代对关键需求、风险路径和新增代码的检查。',
     '如果项目包含微信小程序源码，应确保覆盖率工具覆盖了编译前的源码或提供可解释的 source map。',
   ]);
@@ -678,7 +717,7 @@ export class DeliverableService {
           actual: step.message ?? '步骤失败，未提供错误信息',
           steps: reproduceSteps,
           evidence: [...new Set(evidencePaths)].join('\n'),
-          analysis: '自动化失败步骤生成的缺陷候选，需人工复现确认根因和严重等级。',
+          analysis: '由失败步骤生成，需复现确认根因和严重等级。',
         });
         sequence += 1;
       }
@@ -732,13 +771,13 @@ export class DeliverableService {
         module: testCase.module ?? testCase.tags[0] ?? '未分类',
         name: testCase.name,
         priority: testCase.priority,
-        type: testCase.type,
-        source: testCase.source ?? '',
+        type: caseTypeLabel(testCase.type),
+        source: caseSourceLabel(testCase.source),
         preconditions: testCase.preconditions.join('\n'),
-        steps: formatSteps(testCase.steps),
+        steps: formatCaseTestSteps(testCase.steps),
         data: JSON.stringify(testCase.variables),
         expected: expectedResults(testCase),
-        status: run?.status ?? '未执行',
+        status: run ? runStatusLabel(run.status) : '未执行',
         runId: run?.id ?? '',
         requirements: testCase.requirementIds.join(', '),
         tags: testCase.tags.join(', '),
@@ -760,10 +799,10 @@ export class DeliverableService {
       { header: '测试数据', key: 'data', width: 24 },
       { header: '预期结果', key: 'expected', width: 36 },
       { header: '最近执行状态', key: 'status', width: 14 },
-      { header: '最近 RunId', key: 'runId', width: 30 },
+      { header: '最近执行编号', key: 'runId', width: 30 },
       { header: '关联需求', key: 'requirements', width: 20 },
       { header: '标签', key: 'tags', width: 20 },
-      { header: '自动化文件', key: 'automation', width: 36 },
+      { header: '用例文件', key: 'automation', width: 36 },
     ];
     addSheet(workbook, '测试用例', columns, caseRows);
     await workbook.xlsx.writeFile(filePath);
@@ -779,7 +818,7 @@ export class DeliverableService {
       caseId: run.caseId,
       caseName: run.caseName,
       serial: run.serial ?? '',
-      status: run.status,
+      status: runStatusLabel(run.status),
       startedAt: run.startedAt,
       endedAt: run.endedAt ?? '',
       totalSteps: run.totalSteps,
@@ -792,7 +831,7 @@ export class DeliverableService {
       workbook,
       '运行汇总',
       [
-        { header: 'RunId', key: 'runId', width: 32 },
+        { header: '执行编号', key: 'runId', width: 32 },
         { header: '用例编号', key: 'caseId', width: 18 },
         { header: '用例标题', key: 'caseName', width: 32 },
         { header: '设备序列号', key: 'serial', width: 24 },
@@ -821,7 +860,7 @@ export class DeliverableService {
           stepIndex: step.stepIndex + 1,
           action: step.action,
           description: step.description ?? '',
-          status: step.status,
+          status: stepStatusLabel(step.status),
           durationMs: step.durationMs,
           startedAt: step.startedAt,
           endedAt: step.endedAt,
@@ -989,7 +1028,7 @@ export class DeliverableService {
 
   async generate(input: GenerateDeliverablesInput = {}): Promise<GenerateDeliverablesResult> {
     const warnings: string[] = [];
-    const projectName = input.projectName?.trim() || 'AI 真机测试项目';
+    const projectName = input.projectName?.trim() || '测试项目';
     const version = input.version?.trim() || 'v1.0';
     const generatedAt = new Date().toISOString();
     const { cases, files: caseFiles, fileByCaseId } = await this.loadCases(warnings);
@@ -1000,7 +1039,7 @@ export class DeliverableService {
     const requirements = this.requirementApi ? await this.requirementApi.list(500) : [];
     const coverageSnapshots = this.coverageApi ? await this.coverageApi.list({ limit: 500 }) : [];
 
-    const baseName = sanitizeFilePart(input.outputName?.trim() || `${projectName}_AI真机测试交付包_${version}`);
+    const baseName = sanitizeFilePart(input.outputName?.trim() || `${projectName}_测试交付包_${version}`);
     let packageDir = path.join(this.config.deliverablesDir, baseName);
     if (await pathExists(packageDir)) {
       packageDir = path.join(this.config.deliverablesDir, `${baseName}_${timestampForName()}`);
@@ -1068,35 +1107,28 @@ export class DeliverableService {
     }
 
     const readme = [
-      `# ${projectName} AI 真机测试交付包`,
+      `# ${projectName} 测试交付文档包`,
       '',
       `- 版本：${version}`,
       `- 生成时间：${generatedAt}`,
-      `- 测试用例：${cases.length}`,
-      `- 执行记录：${runs.length}`,
-      `- 缺陷清单：${defects.length}`,
-      `- 性能采样：${performanceSamples.length}`,
-      `- 需求：${requirements.length}`,
-      `- 白盒覆盖率快照：${coverageSnapshots.length}`,
       '',
-      '## 文件说明',
+      '## 文档清单',
       '',
-      '- `01_测试计划.docx`：测试计划。',
-      '- `02_测试用例.xlsx`：测试用例库。',
-      '- `03_测试执行记录.xlsx`：运行汇总和步骤明细。',
-      '- `04_缺陷清单.xlsx`：由失败步骤生成的缺陷候选。',
-      '- `05_测试总结报告.docx`：测试总结报告。',
-      '- `06_需求追踪矩阵.xlsx`：用例与需求的追踪关系。',
-      '- `08_性能分析报告.docx`：包级性能采样分析（存在性能样本时生成）。',
-      '- `09_性能采样数据.xlsx`：性能采样原始数据（存在性能样本时生成）。',
-      '- `10_白盒覆盖率报告.docx`：代码覆盖率分析（存在覆盖率快照时生成）。',
-      '- `11_白盒覆盖率数据.xlsx`：覆盖率快照数据（存在覆盖率快照时生成）。',
-      '- `07_自动化脚本/`：YAML 自动化用例。',
-      '- `evidence/`：执行证据附件（如启用）。',
+      '- `01_测试计划.docx`：测试计划',
+      '- `02_测试用例.xlsx`：测试用例',
+      '- `03_测试执行记录.xlsx`：测试执行记录',
+      '- `04_缺陷清单.xlsx`：缺陷清单',
+      '- `05_测试总结报告.docx`：测试总结报告',
+      '- `06_需求追踪矩阵.xlsx`：需求追踪矩阵',
+      ...(performanceSamples.length > 0
+        ? ['- `08_性能分析报告.docx`：性能分析报告', '- `09_性能采样数据.xlsx`：性能采样数据']
+        : []),
+      ...(coverageSnapshots.length > 0
+        ? ['- `10_白盒覆盖率报告.docx`：白盒覆盖率报告', '- `11_白盒覆盖率数据.xlsx`：白盒覆盖率数据']
+        : []),
+      '- `07_自动化脚本/`：YAML 用例',
+      ...(input.includeEvidence !== false ? ['- `evidence/`：测试证据'] : []),
       '',
-      '## 审核提示',
-      '',
-      '这是自动生成的交付草稿。缺陷候选尚未人工确认，测试用例和结论需要测试人员审核。',
     ].join('\n');
     await writeFile(path.join(packageDir, 'README.md'), readme, 'utf8');
     files.push('README.md');
