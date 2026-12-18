@@ -108,6 +108,11 @@ export interface TapTextResult {
     score?: number;
     ageMs?: number;
   };
+  selfHeal?: {
+    strategy: 'cached-resource-id';
+    resourceId: string;
+    className: string;
+  };
   error?: ToolError;
 }
 
@@ -1000,6 +1005,7 @@ export class AdbClient implements PhoneAdbApi {
     const index = options.index ?? 0;
     const cacheEnabled = this.config.tapTextCache;
     const cacheKey = JSON.stringify([resolved, text, exact, index]);
+    let cachedEntry: TapTextCacheEntry | undefined;
 
     if (cacheEnabled) {
       const cache = await this.loadTapCache();
@@ -1009,6 +1015,7 @@ export class AdbClient implements PhoneAdbApi {
         if (!Number.isFinite(ageMs) || ageMs > this.config.tapTextCacheTtlMs) {
           cache.delete(cacheKey);
         } else if (cached.serial === resolved) {
+          cachedEntry = cached;
           try {
             const app = await this.currentApp(resolved, signal);
             const hashes = await this.captureScreenHashes(resolved, cached.target.bounds, signal);
@@ -1055,6 +1062,38 @@ export class AdbClient implements PhoneAdbApi {
     const matches = findTextMatches(dump.nodes, text, exact);
 
     if (matches.length === 0) {
+      if (cacheEnabled && cachedEntry?.target.resourceId) {
+        const healed = dump.nodes.filter(
+          (node) => node.resourceId === cachedEntry?.target.resourceId
+            && node.className === cachedEntry?.target.className
+            && node.center
+            && node.bounds,
+        );
+        const node = healed[0];
+        if (healed.length === 1 && node?.center && node.bounds) {
+          const tapped = await this.tap(dump.serial, node.center.x, node.center.y, signal);
+          return {
+            ok: true,
+            serial: dump.serial,
+            text,
+            xmlPath: dump.xmlPath,
+            matchedCount: 0,
+            tapped: {
+              x: tapped.x,
+              y: tapped.y,
+              matchedBy: cachedEntry.target.matchedBy,
+              resourceId: node.resourceId,
+              className: node.className,
+              bounds: node.bounds,
+            },
+            selfHeal: {
+              strategy: 'cached-resource-id',
+              resourceId: node.resourceId,
+              className: node.className,
+            },
+          };
+        }
+      }
       return {
         ok: false,
         serial: dump.serial,
