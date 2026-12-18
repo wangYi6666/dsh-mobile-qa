@@ -125,7 +125,24 @@ describe('DeliverableService', () => {
     });
     const createdDefect = await defectService.createFromRun({ runId: failedRun.id });
     expect(createdDefect.defect.id).toBe('BUG-0001');
-    const service = new DeliverableService(runApi, { casesDir, deliverablesDir }, defectService);
+    await store.createPerformanceSample({
+      serial: 'device-1',
+      packageName: 'com.example.app',
+      capturedAt: '2026-12-18T00:00:00.000Z',
+      runId: passedRun.id,
+      pssKb: 45676,
+      cpuPercent: 3.2,
+      jankyPercent: 28.37,
+    });
+    const performanceApi = {
+      list: (filter?: { limit?: number }) => store.listPerformanceSamples({ limit: filter?.limit }),
+    };
+    const service = new DeliverableService(
+      runApi,
+      { casesDir, deliverablesDir },
+      defectService,
+      performanceApi,
+    );
 
     const result = await service.generate({
       projectName: '示例项目',
@@ -140,6 +157,7 @@ describe('DeliverableService', () => {
       caseCount: 2,
       runCount: 2,
       defectCandidateCount: 1,
+      performanceSampleCount: 1,
     });
     expect(result.warnings).toEqual([]);
 
@@ -150,6 +168,8 @@ describe('DeliverableService', () => {
       '04_缺陷清单.xlsx',
       '05_测试总结报告.docx',
       '06_需求追踪矩阵.xlsx',
+      '08_性能分析报告.docx',
+      '09_性能采样数据.xlsx',
       'README.md',
       'manifest.json',
       '07_自动化脚本/cases/one.yaml',
@@ -185,6 +205,10 @@ describe('DeliverableService', () => {
     const requirementWorkbook = new ExcelJS.Workbook();
     await requirementWorkbook.xlsx.readFile(path.join(result.packageDir, '06_需求追踪矩阵.xlsx'));
     expect(requirementWorkbook.getWorksheet('需求追踪矩阵')?.rowCount).toBe(3);
+
+    const performanceWorkbook = new ExcelJS.Workbook();
+    await performanceWorkbook.xlsx.readFile(path.join(result.packageDir, '09_性能采样数据.xlsx'));
+    expect(performanceWorkbook.getWorksheet('性能采样')?.rowCount).toBe(2);
 
     const summary = JSON.parse(await readFile(path.join(result.packageDir, 'manifest.json'), 'utf8')) as {
       caseCount: number;

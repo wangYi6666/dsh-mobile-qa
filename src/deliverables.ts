@@ -10,7 +10,7 @@ import {
   parseCaseYaml,
   type TestCase,
 } from './cases.js';
-import type { DefectRecord, EvidenceRecord, RunDetails, RunRecord } from './store.js';
+import type { DefectRecord, EvidenceRecord, PerformanceSample, RunDetails, RunRecord } from './store.js';
 
 export interface DeliverableRunApi {
   listRuns(limit?: number): Promise<RunRecord[]>;
@@ -19,6 +19,10 @@ export interface DeliverableRunApi {
 
 export interface DeliverableDefectApi {
   list(filter?: { limit?: number }): Promise<DefectRecord[]>;
+}
+
+export interface DeliverablePerformanceApi {
+  list(filter?: { limit?: number }): Promise<PerformanceSample[]>;
 }
 
 export interface DeliverableConfig {
@@ -39,6 +43,7 @@ export interface DeliverableSummary {
   caseCount: number;
   runCount: number;
   defectCandidateCount: number;
+  performanceSampleCount: number;
   warningCount: number;
 }
 
@@ -342,11 +347,139 @@ async function writeSummaryDocx(
   await writeFile(filePath, await Packer.toBuffer(doc));
 }
 
+async function writePerformanceReportDocx(
+  filePath: string,
+  input: {
+    projectName: string;
+    version: string;
+    generatedAt: string;
+    samples: PerformanceSample[];
+  },
+): Promise<void> {
+  const children: Paragraph[] = [];
+  children.push(new Paragraph({ text: `${input.projectName} 性能分析报告`, heading: HeadingLevel.TITLE }));
+  children.push(new Paragraph({ text: `项目版本：${input.version}` }));
+  children.push(new Paragraph({ text: `生成时间：${input.generatedAt}` }));
+  children.push(new Paragraph({ text: '数据来源：Android dumpsys meminfo / gfxinfo / cpuinfo（包级采样）' }));
+
+  children.push(new Paragraph({ text: '1. 指标概览', heading: HeadingLevel.HEADING_1 }));
+  await addDocumentParagraphs(children, [
+    `性能采样数量：${input.samples.length}`,
+    '内存指标来自目标 Android 包的 PSS/RSS/Swap PSS，属于整个进程包的数据。',
+    'GPU/帧指标来自 gfxinfo 的累计统计和百分位，包含目标包从启动以来的帧历史。',
+    'CPU 百分比来自 cpuinfo 的瞬时采样，可能随负载快速变化。',
+  ]);
+
+  if (input.samples.length > 0) {
+    const pssValues = input.samples.map((sample) => sample.pssKb).filter((value): value is number => value !== undefined);
+    const jankyValues = input.samples.map((sample) => sample.jankyPercent).filter((value): value is number => value !== undefined);
+    if (pssValues.length > 0) {
+      children.push(new Paragraph({
+        text: `PSS 平均值：${(pssValues.reduce((sum, value) => sum + value, 0) / pssValues.length).toFixed(0)} KB；最大值：${Math.max(...pssValues)} KB`,
+      }));
+    }
+    if (jankyValues.length > 0) {
+      children.push(new Paragraph({
+        text: `Janky frame 平均比例：${(jankyValues.reduce((sum, value) => sum + value, 0) / jankyValues.length).toFixed(2)}%；最大值：${Math.max(...jankyValues).toFixed(2)}%`,
+      }));
+    }
+  }
+
+  children.push(new Paragraph({ text: '2. 采样明细', heading: HeadingLevel.HEADING_1 }));
+  for (const sample of input.samples) {
+    children.push(new Paragraph({
+      text: `${sample.packageName} / ${sample.label ?? '未标注场景'} / ${sample.serial} / ${sample.capturedAt}`,
+      heading: HeadingLevel.HEADING_2,
+    }));
+    await addDocumentParagraphs(children, [
+      `PSS: ${sample.pssKb ?? 'N/A'} KB；RSS: ${sample.rssKb ?? 'N/A'} KB；Swap PSS: ${sample.swapPssKb ?? 'N/A'} KB`,
+      `CPU: ${sample.cpuPercent ?? 'N/A'}%；总帧数: ${sample.totalFrames ?? 'N/A'}；Janky frames: ${sample.jankyFrames ?? 'N/A'}（${sample.jankyPercent ?? 'N/A'}%）`,
+      `帧耗时 P50/P90/P95/P99: ${sample.frameP50Ms ?? 'N/A'}/${sample.frameP90Ms ?? 'N/A'}/${sample.frameP95Ms ?? 'N/A'}/${sample.frameP99Ms ?? 'N/A'} ms`,
+      `GPU P50/P90/P95/P99: ${sample.gpuP50Ms ?? 'N/A'}/${sample.gpuP90Ms ?? 'N/A'}/${sample.gpuP95Ms ?? 'N/A'}/${sample.gpuP99Ms ?? 'N/A'} ms`,
+    ]);
+  }
+
+  children.push(new Paragraph({ text: '3. 归因限制与建议', heading: HeadingLevel.HEADING_1 }));
+  await addDocumentParagraphs(children, [
+    '微信小程序的性能不能直接等同于 com.tencent.mm 整个进程的性能。',
+    '若需要精确的小程序启动、首屏和接口数据，应在小程序测试构建中接入 wx.getPerformance 和自定义埋点。',
+    '本报告未设置统一通过阈值；应结合需求、基线版本和多次采样的人工分析判断。',
+    '建议在相同设备、相同页面场景、相同网络条件下重复采样后再比较版本。',
+  ]);
+
+  const doc = new Document({
+    creator: 'ai-phone-qa',
+    title: `${input.projectName} 性能分析报告`,
+    sections: [{ children }],
+  });
+  await writeFile(filePath, await Packer.toBuffer(doc));
+}
+
+async function writePerformanceWorkbook(filePath: string, samples: PerformanceSample[]): Promise<void> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'ai-phone-qa';
+  workbook.created = new Date();
+  addSheet(
+    workbook,
+    '性能采样',
+    [
+      { header: '采样ID', key: 'id', width: 10 },
+      { header: '设备', key: 'serial', width: 24 },
+      { header: '包名', key: 'packageName', width: 24 },
+      { header: '场景标签', key: 'label', width: 20 },
+      { header: 'RunId', key: 'runId', width: 30 },
+      { header: '用例', key: 'caseId', width: 18 },
+      { header: '采集时间', key: 'capturedAt', width: 24 },
+      { header: 'PSS(KB)', key: 'pssKb', width: 12 },
+      { header: 'RSS(KB)', key: 'rssKb', width: 12 },
+      { header: 'Swap PSS(KB)', key: 'swapPssKb', width: 14 },
+      { header: 'CPU(%)', key: 'cpuPercent', width: 10 },
+      { header: '总帧数', key: 'totalFrames', width: 10 },
+      { header: 'Janky帧', key: 'jankyFrames', width: 10 },
+      { header: 'Janky(%)', key: 'jankyPercent', width: 10 },
+      { header: '帧P50(ms)', key: 'frameP50Ms', width: 12 },
+      { header: '帧P90(ms)', key: 'frameP90Ms', width: 12 },
+      { header: '帧P95(ms)', key: 'frameP95Ms', width: 12 },
+      { header: '帧P99(ms)', key: 'frameP99Ms', width: 12 },
+      { header: 'GPUP50(ms)', key: 'gpuP50Ms', width: 12 },
+      { header: 'GPUP90(ms)', key: 'gpuP90Ms', width: 12 },
+      { header: 'GPUP95(ms)', key: 'gpuP95Ms', width: 12 },
+      { header: 'GPUP99(ms)', key: 'gpuP99Ms', width: 12 },
+    ],
+    samples.map((sample) => ({
+      id: sample.id,
+      serial: sample.serial,
+      packageName: sample.packageName,
+      label: sample.label ?? '',
+      runId: sample.runId ?? '',
+      caseId: sample.caseId ?? '',
+      capturedAt: sample.capturedAt,
+      pssKb: sample.pssKb ?? '',
+      rssKb: sample.rssKb ?? '',
+      swapPssKb: sample.swapPssKb ?? '',
+      cpuPercent: sample.cpuPercent ?? '',
+      totalFrames: sample.totalFrames ?? '',
+      jankyFrames: sample.jankyFrames ?? '',
+      jankyPercent: sample.jankyPercent ?? '',
+      frameP50Ms: sample.frameP50Ms ?? '',
+      frameP90Ms: sample.frameP90Ms ?? '',
+      frameP95Ms: sample.frameP95Ms ?? '',
+      frameP99Ms: sample.frameP99Ms ?? '',
+      gpuP50Ms: sample.gpuP50Ms ?? '',
+      gpuP90Ms: sample.gpuP90Ms ?? '',
+      gpuP95Ms: sample.gpuP95Ms ?? '',
+      gpuP99Ms: sample.gpuP99Ms ?? '',
+    })),
+  );
+  await workbook.xlsx.writeFile(filePath);
+}
+
 export class DeliverableService {
   constructor(
     private readonly runApi: DeliverableRunApi,
     private readonly config: DeliverableConfig,
     private readonly defectApi?: DeliverableDefectApi,
+    private readonly performanceApi?: DeliverablePerformanceApi,
   ) {}
 
   private async loadCases(
@@ -742,6 +875,7 @@ export class DeliverableService {
     const runs = await this.loadRuns(input, warnings);
     const persistedDefects = this.defectApi ? await this.defectApi.list({ limit: 500 }) : [];
     const defects = this.buildDefectCandidates(runs, cases, persistedDefects);
+    const performanceSamples = this.performanceApi ? await this.performanceApi.list({ limit: 500 }) : [];
 
     const baseName = sanitizeFilePart(input.outputName?.trim() || `${projectName}_AI真机测试交付包_${version}`);
     let packageDir = path.join(this.config.deliverablesDir, baseName);
@@ -784,6 +918,14 @@ export class DeliverableService {
     await writeTracked('06_需求追踪矩阵.xlsx', async (filePath) => {
       await this.writeRequirementMatrix(filePath, cases, runs);
     });
+    if (performanceSamples.length > 0) {
+      await writeTracked('08_性能分析报告.docx', async (filePath) => {
+        await writePerformanceReportDocx(filePath, { projectName, version, generatedAt, samples: performanceSamples });
+      });
+      await writeTracked('09_性能采样数据.xlsx', async (filePath) => {
+        await writePerformanceWorkbook(filePath, performanceSamples);
+      });
+    }
 
     for (const copied of await this.copyCases(this.config.casesDir, caseFiles, packageDir)) {
       files.push(copied);
@@ -801,7 +943,8 @@ export class DeliverableService {
       `- 生成时间：${generatedAt}`,
       `- 测试用例：${cases.length}`,
       `- 执行记录：${runs.length}`,
-      `- 缺陷候选：${defects.length}`,
+      `- 缺陷清单：${defects.length}`,
+      `- 性能采样：${performanceSamples.length}`,
       '',
       '## 文件说明',
       '',
@@ -811,6 +954,8 @@ export class DeliverableService {
       '- `04_缺陷清单.xlsx`：由失败步骤生成的缺陷候选。',
       '- `05_测试总结报告.docx`：测试总结报告。',
       '- `06_需求追踪矩阵.xlsx`：用例与需求的追踪关系。',
+      '- `08_性能分析报告.docx`：包级性能采样分析（存在性能样本时生成）。',
+      '- `09_性能采样数据.xlsx`：性能采样原始数据（存在性能样本时生成）。',
       '- `07_自动化脚本/`：YAML 自动化用例。',
       '- `evidence/`：执行证据附件（如启用）。',
       '',
@@ -828,6 +973,7 @@ export class DeliverableService {
       caseCount: cases.length,
       runCount: runs.length,
       defectCandidateCount: defects.length,
+      performanceSampleCount: performanceSamples.length,
       warnings,
       files,
     };
@@ -848,6 +994,7 @@ export class DeliverableService {
         caseCount: cases.length,
         runCount: runs.length,
         defectCandidateCount: defects.length,
+        performanceSampleCount: performanceSamples.length,
         warningCount: warnings.length,
       },
       warnings,

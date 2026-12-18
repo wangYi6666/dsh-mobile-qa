@@ -155,6 +155,65 @@ export interface UpdateDefectInput {
   analysis?: string;
 }
 
+export interface PerformanceSample {
+  id: number;
+  serial: string;
+  packageName: string;
+  capturedAt: string;
+  runId?: string;
+  caseId?: string;
+  label?: string;
+  pssKb?: number;
+  rssKb?: number;
+  swapPssKb?: number;
+  cpuPercent?: number;
+  totalFrames?: number;
+  jankyFrames?: number;
+  jankyPercent?: number;
+  frameP50Ms?: number;
+  frameP90Ms?: number;
+  frameP95Ms?: number;
+  frameP99Ms?: number;
+  gpuP50Ms?: number;
+  gpuP90Ms?: number;
+  gpuP95Ms?: number;
+  gpuP99Ms?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface CreatePerformanceSampleInput {
+  serial: string;
+  packageName: string;
+  capturedAt: string;
+  runId?: string;
+  caseId?: string;
+  label?: string;
+  pssKb?: number;
+  rssKb?: number;
+  swapPssKb?: number;
+  cpuPercent?: number;
+  totalFrames?: number;
+  jankyFrames?: number;
+  jankyPercent?: number;
+  frameP50Ms?: number;
+  frameP90Ms?: number;
+  frameP95Ms?: number;
+  frameP99Ms?: number;
+  gpuP50Ms?: number;
+  gpuP90Ms?: number;
+  gpuP95Ms?: number;
+  gpuP99Ms?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PerformanceSampleFilter {
+  packageName?: string;
+  serial?: string;
+  runId?: string;
+  caseId?: string;
+  limit?: number;
+}
+
 type Row = Record<string, SqlValue>;
 
 function parseJsonValue<T>(value: unknown, fallback: T): T {
@@ -222,6 +281,39 @@ function rowToStep(row: Row, evidenceRows: EvidenceRecord[]): StepResultRecord {
     ...(optionalString(row.message) ? { message: optionalString(row.message) } : {}),
     ...(details ? { details } : {}),
     evidence,
+  };
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' ? value : undefined;
+}
+
+function rowToPerformanceSample(row: Row): PerformanceSample {
+  const metadata = parseJsonValue<Record<string, unknown> | undefined>(row.metadata_json, undefined);
+  return {
+    id: requiredNumber(row.id),
+    serial: requiredString(row.serial),
+    packageName: requiredString(row.package_name),
+    capturedAt: requiredString(row.captured_at),
+    ...(optionalString(row.run_id) ? { runId: optionalString(row.run_id) } : {}),
+    ...(optionalString(row.case_id) ? { caseId: optionalString(row.case_id) } : {}),
+    ...(optionalString(row.label) ? { label: optionalString(row.label) } : {}),
+    ...(optionalNumber(row.pss_kb) !== undefined ? { pssKb: optionalNumber(row.pss_kb) } : {}),
+    ...(optionalNumber(row.rss_kb) !== undefined ? { rssKb: optionalNumber(row.rss_kb) } : {}),
+    ...(optionalNumber(row.swap_pss_kb) !== undefined ? { swapPssKb: optionalNumber(row.swap_pss_kb) } : {}),
+    ...(optionalNumber(row.cpu_percent) !== undefined ? { cpuPercent: optionalNumber(row.cpu_percent) } : {}),
+    ...(optionalNumber(row.total_frames) !== undefined ? { totalFrames: optionalNumber(row.total_frames) } : {}),
+    ...(optionalNumber(row.janky_frames) !== undefined ? { jankyFrames: optionalNumber(row.janky_frames) } : {}),
+    ...(optionalNumber(row.janky_percent) !== undefined ? { jankyPercent: optionalNumber(row.janky_percent) } : {}),
+    ...(optionalNumber(row.frame_p50_ms) !== undefined ? { frameP50Ms: optionalNumber(row.frame_p50_ms) } : {}),
+    ...(optionalNumber(row.frame_p90_ms) !== undefined ? { frameP90Ms: optionalNumber(row.frame_p90_ms) } : {}),
+    ...(optionalNumber(row.frame_p95_ms) !== undefined ? { frameP95Ms: optionalNumber(row.frame_p95_ms) } : {}),
+    ...(optionalNumber(row.frame_p99_ms) !== undefined ? { frameP99Ms: optionalNumber(row.frame_p99_ms) } : {}),
+    ...(optionalNumber(row.gpu_p50_ms) !== undefined ? { gpuP50Ms: optionalNumber(row.gpu_p50_ms) } : {}),
+    ...(optionalNumber(row.gpu_p90_ms) !== undefined ? { gpuP90Ms: optionalNumber(row.gpu_p90_ms) } : {}),
+    ...(optionalNumber(row.gpu_p95_ms) !== undefined ? { gpuP95Ms: optionalNumber(row.gpu_p95_ms) } : {}),
+    ...(optionalNumber(row.gpu_p99_ms) !== undefined ? { gpuP99Ms: optionalNumber(row.gpu_p99_ms) } : {}),
+    ...(metadata ? { metadata } : {}),
   };
 }
 
@@ -332,6 +424,33 @@ CREATE TABLE IF NOT EXISTS defects (
 );
 CREATE INDEX IF NOT EXISTS idx_defects_status ON defects(status);
 CREATE INDEX IF NOT EXISTS idx_defects_fingerprint ON defects(fingerprint);
+
+CREATE TABLE IF NOT EXISTS performance_samples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  serial TEXT NOT NULL,
+  package_name TEXT NOT NULL,
+  captured_at TEXT NOT NULL,
+  run_id TEXT,
+  case_id TEXT,
+  label TEXT,
+  pss_kb INTEGER,
+  rss_kb INTEGER,
+  swap_pss_kb INTEGER,
+  cpu_percent REAL,
+  total_frames INTEGER,
+  janky_frames INTEGER,
+  janky_percent REAL,
+  frame_p50_ms REAL,
+  frame_p90_ms REAL,
+  frame_p95_ms REAL,
+  frame_p99_ms REAL,
+  gpu_p50_ms REAL,
+  gpu_p90_ms REAL,
+  gpu_p95_ms REAL,
+  gpu_p99_ms REAL,
+  metadata_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_performance_package ON performance_samples(package_name, captured_at DESC);
 `;
 
 export class RunStore {
@@ -692,6 +811,74 @@ export class RunStore {
     const updated = await this.getDefect(input.id);
     if (!updated) throw new PluginError('DEFECT_NOT_FOUND', `Defect ${input.id} was not found.`);
     return updated;
+  }
+
+  async createPerformanceSample(input: CreatePerformanceSampleInput): Promise<PerformanceSample> {
+    this.run(
+      `INSERT INTO performance_samples
+       (serial, package_name, captured_at, run_id, case_id, label, pss_kb, rss_kb, swap_pss_kb, cpu_percent,
+        total_frames, janky_frames, janky_percent, frame_p50_ms, frame_p90_ms, frame_p95_ms, frame_p99_ms,
+        gpu_p50_ms, gpu_p90_ms, gpu_p95_ms, gpu_p99_ms, metadata_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.serial,
+        input.packageName,
+        input.capturedAt,
+        input.runId ?? null,
+        input.caseId ?? null,
+        input.label ?? null,
+        input.pssKb ?? null,
+        input.rssKb ?? null,
+        input.swapPssKb ?? null,
+        input.cpuPercent ?? null,
+        input.totalFrames ?? null,
+        input.jankyFrames ?? null,
+        input.jankyPercent ?? null,
+        input.frameP50Ms ?? null,
+        input.frameP90Ms ?? null,
+        input.frameP95Ms ?? null,
+        input.frameP99Ms ?? null,
+        input.gpuP50Ms ?? null,
+        input.gpuP90Ms ?? null,
+        input.gpuP95Ms ?? null,
+        input.gpuP99Ms ?? null,
+        input.metadata ? JSON.stringify(input.metadata) : null,
+      ],
+    );
+    await this.persist();
+    const idRow = this.queryOne<Row>('SELECT last_insert_rowid() AS id');
+    const id = requiredNumber(idRow?.id);
+    const row = this.queryOne<Row>('SELECT * FROM performance_samples WHERE id = ?', [id]);
+    if (!row) throw new PluginError('PERFORMANCE_WRITE_FAILED', 'Performance sample was not persisted.');
+    return rowToPerformanceSample(row);
+  }
+
+  async listPerformanceSamples(filter: PerformanceSampleFilter = {}): Promise<PerformanceSample[]> {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    if (filter.packageName) {
+      where.push('package_name = ?');
+      params.push(filter.packageName);
+    }
+    if (filter.serial) {
+      where.push('serial = ?');
+      params.push(filter.serial);
+    }
+    if (filter.runId) {
+      where.push('run_id = ?');
+      params.push(filter.runId);
+    }
+    if (filter.caseId) {
+      where.push('case_id = ?');
+      params.push(filter.caseId);
+    }
+    const limit = Math.max(1, Math.min(500, Math.trunc(filter.limit ?? 100)));
+    params.push(limit);
+    const rows = this.queryAll<Row>(
+      `SELECT * FROM performance_samples ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY captured_at DESC LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToPerformanceSample);
   }
 }
 

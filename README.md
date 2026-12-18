@@ -1,13 +1,14 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**，并实现 **Phase 3 首版：客户交付包自动生成**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**，并进入 **Phase 4：性能采集与交付报告集成**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
 完整开发计划：[docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)  
 Phase 1 实现与真机验证报告：[docs/PHASE1_REPORT.md](docs/PHASE1_REPORT.md)  
 Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)  
-Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)
+Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)  
+Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 
 ## 当前能力
 
@@ -31,6 +32,7 @@ Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)
 - 录制草稿强制要求至少一个文本/应用断言，避免生成没有预期结果的用例。
 - 客户交付包：读取用例库和运行记录，生成 Word 测试计划/总结报告、Excel 测试用例/执行记录/缺陷清单/需求矩阵、YAML 自动化脚本、证据附件和 ZIP。
 - 缺陷管理：手建缺陷、从失败运行生成缺陷、指纹去重、失败证据关联、严重等级、生命周期状态和交付包集成。
+- 性能采集：从 dumpsys 采集包级 PSS/RSS/Swap、CPU、帧/Janky 和帧/GPU 百分位，持久化样本并生成交付报告（明确包级归因限制）。
 
 已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取、logcat 采集，第一条 YAML 用例 `TC-CALC-001`（7×8=56）完整通过（9 步、约 17 秒）；录制探索生成的 `TC-REC-CALC-001` 也通过该用例文件重新执行成功（9 步）。
 
@@ -43,7 +45,8 @@ Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)
 - 页面关系图、操作缓存、选择器沉淀和受控自愈。
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
 - BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
-- 性能采集、白盒覆盖率、iOS/Mac 节点、多设备。
+- 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
+- 白盒覆盖率、iOS/Mac 节点、多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
 ## 环境要求
@@ -218,6 +221,13 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_get_defect` | 查询缺陷详情 |
 | `phone_update_defect` | 更新缺陷标题、等级、状态、结果、证据或分析 |
 
+性能工具：
+
+| 工具 | 用途 |
+|---|---|
+| `phone_collect_performance` | 采集指定 Android 包的 PSS/RSS/Swap、CPU、帧率统计和百分位性能快照 |
+| `phone_list_performance` | 按包名、设备、Run、用例查询持久化性能采样 |
+
 ## 用例示例和运行
 
 仓库包含 [cases/calculator-7x8.yaml](cases/calculator-7x8.yaml)，它使用 Xiaomi 计算器验证 `7 × 8 = 56`。在本地开发环境可以运行：
@@ -322,6 +332,38 @@ pnpm exec tsx scripts/record-case.ts
 - 录制时记录成功操作，失败操作不会进入草稿。
 - 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
 - 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
+
+## 性能采集
+
+当前实现的是 **Android 包级性能快照**，数据来自：
+
+- `dumpsys meminfo <package>`：PSS、RSS、Swap PSS。
+- `dumpsys gfxinfo <package>`：累计帧数、Janky 比例、帧耗时和 GPU 百分位。
+- `dumpsys cpuinfo`：目标包及其子进程的瞬时 CPU 百分比。
+
+调用：
+
+```text
+phone_collect_performance({
+  packageName: "com.miui.calculator",
+  label: "计算器结果页"
+})
+phone_list_performance({ packageName: "com.tencent.mm", limit: 20 })
+```
+
+数据和限制：
+
+- 采样结果写入 SQLite 的 `performance_samples` 表。
+- 交付包存在性能样本时，会生成 `08_性能分析报告.docx` 和 `09_性能采样数据.xlsx`。
+- 微信整体进程 `com.tencent.mm` 的内存/CPU 不能直接等同于某个小程序。
+- `gfxinfo` 是累计统计，样本之间应比较增量或固定场景前后采样。
+- 尚未强制建立版本基线和自动阈值回归；需要结合 `wx.getPerformance`/测试构建埋点补充小程序级首屏、启动和接口性能。
+
+本地验证：
+
+```powershell
+pnpm exec tsx scripts/performance-demo.ts
+```
 
 ## 缺陷生命周期管理
 
@@ -437,6 +479,7 @@ pnpm exec tsx scripts/run-case.ts          # 执行 cases/calculator-7x8.yaml �
 pnpm exec tsx scripts/record-case.ts       # 真实探索录制并生成 YAML 用例
 pnpm exec tsx scripts/generate-deliverables.ts  # 根据用例与运行记录生成客户交付包
 pnpm exec tsx scripts/defect-demo.ts       # 创建并确认一个缺陷生命周期演示记录
+pnpm exec tsx scripts/performance-demo.ts  # 真机采集包级性能快照
 ```
 
 这些脚本默认使用 `.tools/platform-tools/adb`；通过环境变量 `ADB_PATH`、`DEVICE`、`ADB_TIMEOUT_MS` 可以覆盖。
@@ -457,3 +500,4 @@ pnpm exec tsx scripts/defect-demo.ts       # 创建并确认一个缺陷生命�
 - `v0.2.1`：新增探索草稿录制、自动追加成功操作和断言、生成并保存 YAML 用例，以及独立断言/等待工具。
 - `v0.3.0`：新增客户交付包生成：测试计划/总结 Word、测试用例/执行记录/缺陷清单/需求矩阵 Excel、YAML 自动化脚本、证据附件和 ZIP 打包。
 - `v0.3.1`：新增缺陷存储与生命周期工具、指纹去重、从失败运行生成缺陷，并将持久化缺陷集成到交付包。
+- `v0.4.0`：新增 Android 包级性能采集、SQLite 性能样本和交付包性能分析报告/采样数据工作簿。

@@ -57,6 +57,27 @@ export interface ScreenshotResult {
   capturedAt: string;
 }
 
+export interface PerformanceSnapshot {
+  serial: string;
+  packageName: string;
+  capturedAt: string;
+  pssKb?: number;
+  rssKb?: number;
+  swapPssKb?: number;
+  cpuPercent?: number;
+  totalFrames?: number;
+  jankyFrames?: number;
+  jankyPercent?: number;
+  frameP50Ms?: number;
+  frameP90Ms?: number;
+  frameP95Ms?: number;
+  frameP99Ms?: number;
+  gpuP50Ms?: number;
+  gpuP90Ms?: number;
+  gpuP95Ms?: number;
+  gpuP99Ms?: number;
+}
+
 export interface UiDumpResult {
   serial: string;
   xmlPath: string;
@@ -148,6 +169,11 @@ export interface PhoneAdbApi {
     lines: number,
     signal?: AbortSignal,
   ): Promise<{ serial: string; path: string; bytes: number; lineCount: number }>;
+  collectPerformanceSnapshot(
+    serial: string | undefined,
+    packageName: string,
+    signal?: AbortSignal,
+  ): Promise<PerformanceSnapshot>;
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -239,6 +265,79 @@ export function parsePngDimensions(buffer: Buffer): { width: number; height: num
     width: buffer.readUInt32BE(16),
     height: buffer.readUInt32BE(20),
   };
+}
+
+export function parseMemInfo(output: string): Pick<PerformanceSnapshot, 'pssKb' | 'rssKb' | 'swapPssKb'> {
+  const match = /TOTAL PSS:\s*(\d+)\s+TOTAL RSS:\s*(\d+)\s+TOTAL SWAP PSS:\s*(\d+)/.exec(output);
+  if (!match?.[1] || !match[2] || !match[3]) return {};
+  return {
+    pssKb: Number(match[1]),
+    rssKb: Number(match[2]),
+    swapPssKb: Number(match[3]),
+  };
+}
+
+function firstNumber(output: string, pattern: RegExp): number | undefined {
+  const match = pattern.exec(output);
+  if (!match?.[1]) return undefined;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+export function parseGfxInfo(output: string): Pick<
+  PerformanceSnapshot,
+  | 'totalFrames'
+  | 'jankyFrames'
+  | 'jankyPercent'
+  | 'frameP50Ms'
+  | 'frameP90Ms'
+  | 'frameP95Ms'
+  | 'frameP99Ms'
+  | 'gpuP50Ms'
+  | 'gpuP90Ms'
+  | 'gpuP95Ms'
+  | 'gpuP99Ms'
+> {
+  const totalFrames = firstNumber(output, /Total frames rendered:\s*(\d+)/);
+  const jankyFrames = firstNumber(output, /Janky frames:\s*(\d+)/);
+  const jankyPercent = firstNumber(output, /Janky frames:\s*\d+\s*\(([\d.]+)%\)/);
+  const frameP50Ms = firstNumber(output, /50th percentile:\s*(\d+)ms/);
+  const frameP90Ms = firstNumber(output, /90th percentile:\s*(\d+)ms/);
+  const frameP95Ms = firstNumber(output, /95th percentile:\s*(\d+)ms/);
+  const frameP99Ms = firstNumber(output, /99th percentile:\s*(\d+)ms/);
+  const gpuP50Ms = firstNumber(output, /50th gpu percentile:\s*(\d+)ms/);
+  const gpuP90Ms = firstNumber(output, /90th gpu percentile:\s*(\d+)ms/);
+  const gpuP95Ms = firstNumber(output, /95th gpu percentile:\s*(\d+)ms/);
+  const gpuP99Ms = firstNumber(output, /99th gpu percentile:\s*(\d+)ms/);
+
+  return {
+    ...(totalFrames !== undefined ? { totalFrames } : {}),
+    ...(jankyFrames !== undefined ? { jankyFrames } : {}),
+    ...(jankyPercent !== undefined ? { jankyPercent } : {}),
+    ...(frameP50Ms !== undefined ? { frameP50Ms } : {}),
+    ...(frameP90Ms !== undefined ? { frameP90Ms } : {}),
+    ...(frameP95Ms !== undefined ? { frameP95Ms } : {}),
+    ...(frameP99Ms !== undefined ? { frameP99Ms } : {}),
+    ...(gpuP50Ms !== undefined ? { gpuP50Ms } : {}),
+    ...(gpuP90Ms !== undefined ? { gpuP90Ms } : {}),
+    ...(gpuP95Ms !== undefined ? { gpuP95Ms } : {}),
+    ...(gpuP99Ms !== undefined ? { gpuP99Ms } : {}),
+  };
+}
+
+export function parseCpuInfoForPackage(output: string, packageName: string): number | undefined {
+  let total = 0;
+  let found = false;
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^\s*([\d.]+)%\s+\d+\/([^\s:]+)/.exec(line);
+    if (!match?.[1] || !match[2]) continue;
+    const processName = match[2];
+    if (processName === packageName || processName.startsWith(`${packageName}:`)) {
+      total += Number(match[1]);
+      found = true;
+    }
+  }
+  return found ? Number(total.toFixed(2)) : undefined;
 }
 
 export function parseCurrentAppFromActivityDump(
@@ -929,6 +1028,34 @@ export class AdbClient implements PhoneAdbApi {
       path: pathOnHost,
       bytes: result.stdout.length,
       lineCount: text.length === 0 ? 0 : text.split(/\r?\n/).length,
+    };
+  }
+
+  async collectPerformanceSnapshot(
+    serial: string | undefined,
+    packageName: string,
+    signal?: AbortSignal,
+  ): Promise<PerformanceSnapshot> {
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(packageName)) {
+      throw new AdbError('INVALID_PACKAGE_NAME', `Invalid Android package name: ${packageName}`);
+    }
+    const resolved = await this.resolveSerial(serial, signal);
+    const [memOutput, gfxOutput, cpuOutput] = await Promise.all([
+      this.shell(resolved, ['dumpsys', 'meminfo', packageName], signal),
+      this.shell(resolved, ['dumpsys', 'gfxinfo', packageName], signal),
+      this.shell(resolved, ['dumpsys', 'cpuinfo'], signal),
+    ]);
+    const memory = parseMemInfo(memOutput);
+    const gfx = parseGfxInfo(gfxOutput);
+    const cpuPercent = parseCpuInfoForPackage(cpuOutput, packageName);
+
+    return {
+      serial: resolved,
+      packageName,
+      capturedAt: new Date().toISOString(),
+      ...memory,
+      ...(cpuPercent !== undefined ? { cpuPercent } : {}),
+      ...gfx,
     };
   }
 }

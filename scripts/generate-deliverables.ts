@@ -4,6 +4,7 @@ import { AdbClient } from '../src/adb.js';
 import { resolveConfig } from '../src/config.js';
 import { DefectService } from '../src/defects.js';
 import { DeliverableService } from '../src/deliverables.js';
+import { PerformanceService } from '../src/performance.js';
 import { RunService } from '../src/runner.js';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -24,6 +25,7 @@ const config = resolveConfig({
 const adb = new AdbClient(config);
 const runService = new RunService(adb, config);
 const defectService = new DefectService(runService);
+const performanceService = new PerformanceService(adb, runService);
 const deliverables = new DeliverableService(
   runService,
   {
@@ -31,6 +33,7 @@ const deliverables = new DeliverableService(
     deliverablesDir: config.deliverablesDir,
   },
   defectService,
+  performanceService,
 );
 
 async function main() {
