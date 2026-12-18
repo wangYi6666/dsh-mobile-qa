@@ -47,7 +47,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
 - BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
 - 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
-- 从需求自动生成测试用例。
+- 由 AI/测试人员完善需求用例草稿（当前已支持生成可编辑骨架和占位断言）。
 - 白盒覆盖率、iOS/Mac 节点、多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
@@ -239,6 +239,7 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_import_requirements` | 导入 YAML/JSON/Markdown/文本需求文件，按需求 ID 新增或更新 |
 | `phone_list_requirements` | 列出已导入需求 |
 | `phone_get_requirement` | 查询需求描述和验收标准 |
+| `phone_generate_case_drafts` | 为未覆盖需求生成可编辑的 YAML 用例草稿 |
 
 ## 用例示例和运行
 
@@ -383,7 +384,20 @@ pnpm exec tsx scripts/import-requirements.ts
 - YAML 测试用例通过 `requirementIds` 关联需求。
 - 交付包 `06_需求追踪矩阵.xlsx` 同时列出已导入需求（包括无用例覆盖的需求）和用例中引用的需求 ID。
 - 未关联任何需求的用例归入“未关联需求”。
-- 当前不解析旧版 `.doc` 文件，也未自动从需求生成测试用例；AI 可以读取需求清单后通过文件工具编写 YAML 用例。
+- 当前不解析旧版 `.doc` 文件。
+- 草稿工具只生成可编辑骨架，不自动编写完整业务步骤；AI/测试人员需要补充步骤和替换占位断言。
+
+用例草稿：
+
+```text
+phone_generate_case_drafts({ requirementIds: ["REQ-..."] })
+phone_generate_case_drafts({})   # 当 requirementIds 省略时，只处理未被真实用例覆盖的需求
+```
+
+- 草稿保存到 `<casesDir>/drafts/TC-<requirementId>.yaml`。
+- 草稿包含 requirementIds、screenshot 占位步骤和“待补充预期结果”占位断言。
+- 计算覆盖时会忽略草稿用例；不会把草稿误认为真实覆盖。
+- 不会覆盖同 ID 的非草稿用例；`overwrite=true` 只用于重新生成草稿文件。
 
 ## 性能采集
 
@@ -556,3 +570,4 @@ pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 - `v0.4.0`：新增 Android 包级性能采集、SQLite 性能样本和交付包性能分析报告/采样数据工作簿。
 - `v0.4.1`：新增需求文件导入（YAML/JSON/Markdown/文本）、需求注册表和交付包需求追踪矩阵集成。
 - `v0.4.2`：新增 DOCX/PDF 需求文本提取和导入。
+- `v0.4.3`：新增未覆盖需求用例草稿生成、草稿覆盖隔离和非草稿用例保护。

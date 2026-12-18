@@ -1,7 +1,7 @@
 # 需求导入与追踪报告
 
 日期：2026-12-18  
-版本：`dsh-plugin-ai-phone-qa@0.4.2`
+版本：`dsh-plugin-ai-phone-qa@0.4.3`
 
 ## 完成范围
 
@@ -39,7 +39,7 @@ SQLite 新增 `requirements` 表：
 - `phone_list_requirements`
 - `phone_get_requirement`
 
-插件工具总数达到 **40 个**。
+插件工具总数达到 **41 个**。
 
 ### 4. 交付包需求追踪集成
 
@@ -49,6 +49,23 @@ SQLite 新增 `requirements` 表：
 - 新增“需求标题”和“覆盖状态”列。
 - 没有用例覆盖的需求显示为“未覆盖”。
 - 未关联需求的用例归入“未关联需求”。
+
+### 5. 未覆盖需求用例草稿
+
+新增工具：
+
+- `phone_generate_case_drafts`
+
+行为：
+
+- 默认找出没有被“非草稿用例”关联的需求并生成 YAML 草稿。
+- 也可以用 `requirementIds` 指定需求。
+- 草稿保存到 `<casesDir>/drafts/TC-<requirementId>.yaml`。
+- 草稿包含 requirementIds、screenshot 占位步骤和 `assertText` 占位断言（“待补充预期结果”）。
+- 草稿带有 `draft` 标签和 `source: requirement-draft`。
+- 计算需求覆盖时忽略草稿用例，避免草稿让需求看起来已覆盖。
+- 不会覆盖同 ID 的非草稿用例；`overwrite=true` 用于重新生成草稿。
+- 此工具不自动编写真实业务步骤，AI/测试人员需要完善骨架后再执行。
 
 ## 真实数据验证
 
@@ -83,8 +100,8 @@ D:\ai-phone-qa\data\deliverables\calculator-smoke-delivery_2026-12-18T13-01-39-4
 ## 自动化测试
 
 ```text
-Test Files  12 passed (12)
-Tests       46 passed (46)
+Test Files  13 passed (13)
+Tests       48 passed (48)
 ```
 
 新增覆盖：
@@ -102,13 +119,13 @@ Tests       46 passed (46)
 ## 尚未完成
 
 - 旧版 `.doc` 文档解析。
-- 从需求自动生成/补充 YAML 测试用例（当前由 AI 读取需求后编写）。
+- 由 AI/测试人员将用例草稿完善为可执行用例（当前工具只生成骨架和占位断言）。
 - 需求的版本差异分析和变更影响追踪。
 - 用例与验收标准的逐条覆盖矩阵（当前是需求到用例级）。
 - 客户端需求管理 UI。
 
 ## 下一步
 
-1. 支持需求到验收标准的自动用例设计和缺失用例提醒。
+1. 支持按验收标准生成更完整的用例步骤和缺失用例提醒。
 2. 实现客户端设置页和任务中心。
 3. 进入白盒覆盖率、iOS 和多设备阶段。

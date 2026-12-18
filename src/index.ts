@@ -1,5 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { AdbClient } from './adb.js';
+import { CaseDraftService } from './case-drafts.js';
+import { createCaseDraftTools } from './case-draft-tools.js';
 import { Config, resolveConfig } from './config.js';
 import { DefectService } from './defects.js';
 import { createDefectTools } from './defect-tools.js';
@@ -36,8 +38,10 @@ export { DefectService } from './defects.js';
 export { createDefectTools } from './defect-tools.js';
 export { PerformanceService } from './performance.js';
 export { createPerformanceTools } from './performance-tools.js';
-export { RequirementService, parseRequirementsContent, resolveRequirementPath } from './requirements.js';
+export { RequirementService, parseRequirementsContent, resolveRequirementPath, parseTextRequirements } from './requirements.js';
 export { createRequirementTools } from './requirement-tools.js';
+export { CaseDraftService } from './case-drafts.js';
+export { createCaseDraftTools } from './case-draft-tools.js';
 
 export function apply(ctx: Context, config: Config) {
   const resolvedConfig = resolveConfig(config);
@@ -47,6 +51,7 @@ export function apply(ctx: Context, config: Config) {
   const defects = new DefectService(runService);
   const performance = new PerformanceService(adb, runService);
   const requirements = new RequirementService(runService, resolvedConfig.requirementsDir);
+  const caseDrafts = new CaseDraftService(runService, { casesDir: resolvedConfig.casesDir });
   const deliverables = new DeliverableService(
     runService,
     {
@@ -65,6 +70,7 @@ export function apply(ctx: Context, config: Config) {
     ...createDefectTools(defects),
     ...createPerformanceTools(performance),
     ...createRequirementTools(requirements),
+    ...createCaseDraftTools(caseDrafts),
   ];
 
   for (const tool of tools) {
