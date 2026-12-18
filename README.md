@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**，以及 **缓存 resourceId 的受控自愈**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**，以及 **客户端任务中心数据接入**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -12,7 +12,8 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 需求导入与追踪报告：[docs/REQUIREMENTS_REPORT.md](docs/REQUIREMENTS_REPORT.md)  
 白盒覆盖率报告：[docs/WHITEBOX_REPORT.md](docs/WHITEBOX_REPORT.md)  
 客户端设置页报告：[docs/CLIENT_UI_REPORT.md](docs/CLIENT_UI_REPORT.md)  
-操作缓存报告：[docs/OPERATION_CACHE_REPORT.md](docs/OPERATION_CACHE_REPORT.md)
+操作缓存报告：[docs/OPERATION_CACHE_REPORT.md](docs/OPERATION_CACHE_REPORT.md)  
+任务中心报告：[docs/TASK_CENTER_REPORT.md](docs/TASK_CENTER_REPORT.md)
 
 ## 当前能力
 
@@ -44,7 +45,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 
 当前已完成无界面核心和首版运行引擎，以下仍属于后续阶段：
 
-- 客户端配对向导、任务中心和数据可视化页面；当前已提供静态快速开始设置区域。
+- 客户端配对向导和操作按钮；当前已提供任务中心数据面板和静态快速开始说明。
 - AI 自行设计并补充完整测试用例集（当前已将探索操作录制为 YAML）。
 - 页面关系图、选择器沉淀和更完整的自愈状态机（当前已实现视觉缓存、resourceId 自愈和 UI dump 回退）。
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
@@ -363,15 +364,25 @@ pnpm exec tsx scripts/record-case.ts
 - 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
 - 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
 
-## 客户端设置页
+## 客户端设置页与任务中心
 
 Web GUI 的“设置”中新增 **AI 真机测试** 区域，显示：
 
 - 插件版本。
+- 任务中心：用例、运行、缺陷、需求、性能、覆盖率、白盒运行数量和最近数据。
+- 最近运行、最近缺陷、最近交付包。
 - Android 真机连接步骤。
 - YAML 用例录制和执行入口说明。
 - 交付包、缺陷、需求工具说明。
 - 当前配置项与限制。
+
+任务中心数据接口：
+
+```text
+GET /ai-phone-qa/summary
+```
+
+接口由 Host 的 `ctx.webServer.register` 注册，使用默认鉴权要求；Web 页面中的客户端通过同源 fetch 读取。接口只返回聚合数据和最近记录，不返回 ADB 密钥或凭据。
 
 该页面由根目录 `client.js` 以 DSH 客户端模块格式提供，并在 `package.json` 中声明：
 
@@ -384,7 +395,7 @@ Web GUI 的“设置”中新增 **AI 真机测试** 区域，显示：
 }
 ```
 
-当前设置页是快速开始说明，尚未连接任务中心、配对向导或实时运行数据；这些功能需要后续接入 DSH 客户端数据 API。
+当前任务中心已读取 SQLite 和本地交付目录；配对向导、启动/停止任务按钮和实时日志流尚未实现。页面仍保留快速开始说明。
 
 ## 操作缓存与快速点击
 
@@ -688,6 +699,7 @@ pnpm exec tsx scripts/generate-deliverables.ts  # 根据用例与运行记录生
 pnpm exec tsx scripts/defect-demo.ts       # 创建并确认一个缺陷生命周期演示记录
 pnpm exec tsx scripts/performance-demo.ts  # 真机采集包级性能快照
 pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
+pnpm exec tsx scripts/dashboard-demo.ts       # 读取真实数据的任务中心汇总
 ```
 
 这些脚本默认使用 `.tools/platform-tools/adb`；通过环境变量 `ADB_PATH`、`DEVICE`、`ADB_TIMEOUT_MS` 可以覆盖。
@@ -717,3 +729,4 @@ pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 - `v0.6.0`：新增 Web 客户端设置页入口和快速开始说明。
 - `v0.7.0`：新增带前景应用与截图指纹校验的 `tapText` 操作缓存。
 - `v0.7.1`：新增缓存 resourceId 的 `tapText` 受控自愈。
+- `v0.8.0`：新增客户端任务中心数据面板和 Host 任务中心接口。

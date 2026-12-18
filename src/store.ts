@@ -305,6 +305,14 @@ export interface PerformanceSampleFilter {
   limit?: number;
 }
 
+export type CountableTable =
+  | 'runs'
+  | 'defects'
+  | 'requirements'
+  | 'performance_samples'
+  | 'coverage_snapshots'
+  | 'project_test_runs';
+
 type Row = Record<string, SqlValue>;
 
 function parseJsonValue<T>(value: unknown, fallback: T): T {
@@ -1204,6 +1212,11 @@ export class RunStore {
     const row = this.queryOne<Row>('SELECT * FROM project_test_runs WHERE id = ?', [id]);
     if (!row) throw new PluginError('PROJECT_TEST_RUN_WRITE_FAILED', 'Project test run was not persisted.');
     return rowToProjectTestRun(row);
+  }
+
+  async countTable(table: CountableTable): Promise<number> {
+    const row = this.queryOne<Row>(`SELECT COUNT(*) AS count FROM ${table}`);
+    return requiredNumber(row?.count);
   }
 
   async listProjectTestRuns(filter: ProjectTestRunFilter = {}): Promise<ProjectTestRun[]> {

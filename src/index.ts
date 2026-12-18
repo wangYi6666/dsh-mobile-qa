@@ -4,6 +4,7 @@ import { CaseDraftService } from './case-drafts.js';
 import { createCaseDraftTools } from './case-draft-tools.js';
 import { Config, resolveConfig } from './config.js';
 import { CoverageService } from './coverage.js';
+import { DashboardService } from './dashboard.js';
 import { createCoverageTools } from './coverage-tools.js';
 import { DefectService } from './defects.js';
 import { createDefectTools } from './defect-tools.js';
@@ -50,6 +51,79 @@ export { CoverageService, parseCoverageSummary } from './coverage.js';
 export { createCoverageTools } from './coverage-tools.js';
 export { WhiteboxService } from './whitebox.js';
 export { createWhiteboxTools } from './whitebox-tools.js';
+export { DashboardService } from './dashboard.js';
+
+interface DashboardResponse {
+  writeHead(status: number, headers?: Record<string, string>): void;
+  end(body?: string): void;
+}
+
+interface DashboardWebServer {
+  register(route: {
+    kind: 'exact';
+    path: string;
+    handler: (request: unknown, response: DashboardResponse) => void | Promise<void>;
+    auth?: 'required' | 'anonymous';
+  }): () => void;
+}
+
+interface DashboardContext {
+  get?: (name: string) => unknown;
+  effect?: (callback: () => () => void) => void;
+  inject?: (dependencies: string[], callback: (context: DashboardContext) => void) => unknown;
+  webServer?: DashboardWebServer;
+}
+
+function mountDashboardRoute(context: DashboardContext, dashboard: DashboardService, webServer: DashboardWebServer): void {
+  const register = () => webServer.register({
+    kind: 'exact',
+    path: '/ai-phone-qa/summary',
+    auth: 'required',
+    handler: async (_request, response) => {
+      try {
+        const body = JSON.stringify(await dashboard.summary());
+        response.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        });
+        response.end(body);
+      } catch (error) {
+        response.writeHead(500, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        });
+        response.end(JSON.stringify({
+          ok: false,
+          error: {
+            code: 'DASHBOARD_SUMMARY_FAILED',
+            message: error instanceof Error ? error.message : String(error),
+          },
+        }));
+      }
+    },
+  });
+  if (typeof context.effect === 'function') {
+    context.effect(register);
+  } else {
+    register();
+  }
+}
+
+function registerDashboardRoute(ctx: Context, dashboard: DashboardService): void {
+  const context = ctx as unknown as DashboardContext;
+  if (typeof context.inject === 'function') {
+    context.inject(['webServer'], (child) => {
+      const webServer = child.webServer
+        ?? (typeof child.get === 'function' ? (child.get('webServer') as DashboardWebServer | undefined) : undefined);
+      if (webServer) mountDashboardRoute(child, dashboard, webServer);
+    });
+    return;
+  }
+  const webServer = typeof context.get === 'function'
+    ? (context.get('webServer') as DashboardWebServer | undefined)
+    : undefined;
+  if (webServer) mountDashboardRoute(context, dashboard, webServer);
+}
 
 export function apply(ctx: Context, config: Config) {
   const resolvedConfig = resolveConfig(config);
@@ -62,6 +136,13 @@ export function apply(ctx: Context, config: Config) {
   const caseDrafts = new CaseDraftService(runService, { casesDir: resolvedConfig.casesDir });
   const coverage = new CoverageService(runService);
   const whitebox = new WhiteboxService(runService, coverage);
+  const dashboard = new DashboardService(runService, {
+    dataDir: resolvedConfig.dataDir,
+    casesDir: resolvedConfig.casesDir,
+    deliverablesDir: resolvedConfig.deliverablesDir,
+    requirementsDir: resolvedConfig.requirementsDir,
+  });
+  registerDashboardRoute(ctx, dashboard);
   const deliverables = new DeliverableService(
     runService,
     {
