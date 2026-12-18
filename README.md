@@ -2,6 +2,8 @@
 
 > DeepSeek Harness（DSH）的 AI 真机测试插件
 
+[中文](README.md) | [English](README.en.md)
+
 **DSH Mobile QA** 将 Android ADB 与 iOS WebDriverAgent 设备控制、YAML 用例执行与探索录制、缺陷与需求追踪、性能和覆盖率采集、Windows OCR 自动回退、多设备并发执行以及客户交付包生成，整合到 DSH 原生工具机制和 Web 设置页中。测试团队可以通过自然语言驱动 Harness Agent 连接设备、执行用例、留存失败证据、沉淀缺陷并生成 Word/Excel/ZIP 交付物。
 
 插件本身**不内置大模型**，而是复用 DSH 的 Agent、模型、会话和工具机制；使用前需要在 DSH profile 中配置可用的模型。
@@ -17,7 +19,7 @@
 
 - 插件包名：`dsh-plugin-ai-phone-qa`
 - Cordis 插件 id：`ai-phone-qa`
-- 仓库：<https://gitee.com/wangYi66666/dsh-mobile-qa>
+- 仓库：Gitee <https://gitee.com/wangYi66666/dsh-mobile-qa> / GitHub <https://github.com/wangYi6666/dsh-mobile-qa>
 - 许可证：[Apache-2.0](LICENSE)
 - 工具数量：52 个
 
@@ -138,12 +140,15 @@ DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试�
 
 **方式 A：使用发布包（推荐给测试使用者）**
 
-维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-plugin-ai-phone-qa-0.13.0.tgz`，并将其上传到 Gitee Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
+维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-plugin-ai-phone-qa-0.13.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
 
 **方式 B：从源码构建**
 
 ```powershell
 git clone git@gitee.com:wangYi66666/dsh-mobile-qa.git
+# 或
+git clone git@github.com:wangYi6666/dsh-mobile-qa.git
+
 cd dsh-mobile-qa
 pnpm install
 pnpm build
