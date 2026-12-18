@@ -26,6 +26,10 @@ export interface Config {
   tapTextCache: boolean;
   /** Maximum age of a cached tap target in milliseconds. */
   tapTextCacheTtlMs: number;
+  /** Base URL of an externally started WebDriverAgent server for iOS devices. */
+  iosWdaBaseUrl: string;
+  /** Timeout for WebDriverAgent HTTP requests in milliseconds. */
+  iosWdaTimeoutMs: number;
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -40,6 +44,8 @@ export const Config: Schema<Config> = Schema.object({
   adbKeyboardPackage: Schema.string().default('com.android.adbkeyboard'),
   tapTextCache: Schema.boolean().default(true),
   tapTextCacheTtlMs: Schema.number().default(1800000),
+  iosWdaBaseUrl: Schema.string().default('http://127.0.0.1:8100'),
+  iosWdaTimeoutMs: Schema.number().default(30000),
 });
 
 export interface ResolvedPhoneConfig {
@@ -54,6 +60,8 @@ export interface ResolvedPhoneConfig {
   adbKeyboardPackage: string;
   tapTextCache: boolean;
   tapTextCacheTtlMs: number;
+  iosWdaBaseUrl: string;
+  iosWdaTimeoutMs: number;
 }
 
 export function resolveDataDir(config: Partial<Config> = {}): string {
@@ -111,5 +119,9 @@ export function resolveConfig(config: Partial<Config> = {}): ResolvedPhoneConfig
     tapTextCacheTtlMs: Number.isFinite(config.tapTextCacheTtlMs) && (config.tapTextCacheTtlMs ?? 0) > 0
       ? Number(config.tapTextCacheTtlMs)
       : 1800000,
+    iosWdaBaseUrl: config.iosWdaBaseUrl?.trim() || 'http://127.0.0.1:8100',
+    iosWdaTimeoutMs: Number.isFinite(config.iosWdaTimeoutMs) && (config.iosWdaTimeoutMs ?? 0) > 0
+      ? Number(config.iosWdaTimeoutMs)
+      : 30000,
   };
 }

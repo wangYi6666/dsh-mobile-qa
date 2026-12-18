@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**、**客户端无线调试配对/连接/断开、任务取消与设备状态展示**、**多设备并发执行同一用例**、**Windows 内置 OCR 文本定位与点击**，以及 **UI 不可用时的自动 OCR 回退**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**、**客户端无线调试配对/连接/断开、任务取消与设备状态展示**、**多设备并发执行同一用例**、**Windows 内置 OCR 文本定位与点击**、**UI 不可用时的自动 OCR 回退**，以及 **基于 WebDriverAgent 的 iOS 节点客户端**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -16,7 +16,8 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 任务中心报告：[docs/TASK_CENTER_REPORT.md](docs/TASK_CENTER_REPORT.md)  
 无线调试配对报告：[docs/PAIRING_REPORT.md](docs/PAIRING_REPORT.md)  
 多设备执行报告：[docs/MULTI_DEVICE_REPORT.md](docs/MULTI_DEVICE_REPORT.md)  
-OCR 报告：[docs/OCR_REPORT.md](docs/OCR_REPORT.md)
+OCR 报告：[docs/OCR_REPORT.md](docs/OCR_REPORT.md)  
+iOS WebDriverAgent 报告：[docs/IOS_WDA_REPORT.md](docs/IOS_WDA_REPORT.md)
 
 ## 当前能力
 
@@ -56,7 +57,7 @@ OCR 报告：[docs/OCR_REPORT.md](docs/OCR_REPORT.md)
 - 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
 - 由 AI/测试人员完善需求用例草稿（当前已支持生成可编辑骨架和占位断言）。
 - 覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
-- iOS/Mac 节点。
+- iOS 真机验证（WebDriverAgent 客户端已实现，尚未在真实 iOS 设备上验证）、任务启动/停止和实时日志。
 - 任务启动/停止、实时日志和完整自愈状态机。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
@@ -122,6 +123,8 @@ dsh --profile ai-phone-qa-test --dump-config
     adbKeyboardPackage: 'com.android.adbkeyboard'
     tapTextCache: true
     tapTextCacheTtlMs: 1800000
+    iosWdaBaseUrl: 'http://127.0.0.1:8100'
+    iosWdaTimeoutMs: 30000
 ```
 
 所有配置字段：
@@ -139,6 +142,8 @@ dsh --profile ai-phone-qa-test --dump-config
 | `adbKeyboardPackage` | `com.android.adbkeyboard` | ADBKeyboard 的包名 |
 | `tapTextCache` | `true` | 是否复用经过前景页面和截图指纹校验的 `tapText` 坐标 |
 | `tapTextCacheTtlMs` | `1800000` | 缓存最大年龄，默认 30 分钟 |
+| `iosWdaBaseUrl` | `http://127.0.0.1:8100` | 外部启动的 WebDriverAgent HTTP 地址 |
+| `iosWdaTimeoutMs` | `30000` | WebDriverAgent 请求超时时间 |
 
 ## 真机接入
 
@@ -205,6 +210,14 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_ocr_image` | 用 Windows 内置 OCR 识别已有 PNG 图片 |
 | `phone_ocr_screenshot` | 截取 Android 屏幕并执行 OCR |
 | `phone_ocr_tap_text` | 用 OCR 按文本定位并点击屏幕坐标 |
+
+iOS WebDriverAgent 工具：
+
+| 工具 | 用途 |
+|---|---|
+| `ios_wda_status` | 读取 WebDriverAgent 的 `/status` 状态 |
+| `ios_wda_screenshot` | 通过 WebDriverAgent 拍摄 iOS 截图 |
+| `ios_wda_tap_text` | 通过 WebDriverAgent 查找 iOS 元素并按文本点击 |
 
 探索录制工具：
 
@@ -453,6 +466,36 @@ Content-Type: application/json
 ```
 
 当前任务中心已读取 SQLite、本地交付目录和 ADB 设备状态，并提供无线调试配对、连接、设备断开和运行取消按钮；任务启动/停止按钮和实时日志流尚未实现。页面仍保留快速开始说明。
+
+## iOS WebDriverAgent 节点
+
+插件通过外部启动的 WebDriverAgent（WDA）HTTP 接口支持 iOS 节点：
+
+```text
+ios_wda_status({})
+ios_wda_screenshot({})
+ios_wda_tap_text({ text: "登录", exact: true })
+```
+
+前置条件：
+
+- 在 Mac 或可运行 WDA 的环境中启动 WebDriverAgent。
+- 将 WDA HTTP 端口转发到本机，例如 `http://127.0.0.1:8100`。
+- 在插件配置中设置 `iosWdaBaseUrl`。
+
+实现：
+
+- `GET /status`：健康状态。
+- `POST /session`：创建 WebDriver 会话，并复用会话。
+- `POST /session/{id}/elements`：用 predicate string 按 `label`、`name`、`value` 查找。
+- `POST /session/{id}/element/{elementId}/click`：点击元素。
+- `GET /session/{id}/screenshot`：保存截图到 `dataDir/evidence/ios`。
+
+限制：
+
+- 需要自行安装、签名和启动 WebDriverAgent；插件不负责 WDA 的构建和启动。
+- 当前仅实现状态、截图和按文本点击；尚未实现完整 iOS 用例执行、运行数据库和交付包集成。
+- 尚未在真实 iOS 设备上验证；测试使用 simulated WebDriverAgent HTTP 响应。
 
 ## OCR 文本定位
 
@@ -755,7 +798,7 @@ phone_generate_deliverables({
 - 需求追踪矩阵合并已导入需求和用例的 `requirementIds`；未填写该字段的用例会显示为“未关联需求”。
 - 测试用例和总结报告是自动生成的交付草稿，仍需测试负责人审核。
 - 性能报告和覆盖率报告仅在已导入性能样本/覆盖率快照时生成。
-- 当前不包含 iOS 结果。
+- 当前交付包不包含 iOS 运行结果；iOS WebDriverAgent 工具尚未接入 Android Run 数据库。
 
 本地验证命令：
 
@@ -826,3 +869,4 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.10.0`：新增 `phone_run_case_multi` 多设备并发执行同一用例。
 - `v0.11.0`：新增 Windows 内置 OCR、截图 OCR 和按 OCR 文本点击工具。
 - `v0.12.0`：将 OCR 自动接入 `tapText` 的 UI dump/文本缺失回退链，并记录步骤详情和截图证据。
+- `v0.13.0`：新增基于 WebDriverAgent 的 iOS 状态、截图和按文本点击工具。

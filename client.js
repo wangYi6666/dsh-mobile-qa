@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const React = require('react');
     const inject = ['slots'];
-    const VERSION = '0.12.0';
+    const VERSION = '0.13.0';
 
     const colors = {
       text: 'var(--dsw-alias-label-primary, #1f2328)',

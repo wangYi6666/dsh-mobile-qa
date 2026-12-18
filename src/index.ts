@@ -17,6 +17,8 @@ import { MultiDeviceRunService } from './multi-device.js';
 import { createMultiDeviceTools } from './multi-device-tools.js';
 import { OcrService, createOcrTapFallback } from './ocr.js';
 import { createOcrTools } from './ocr-tools.js';
+import { IosWdaClient } from './ios-wda.js';
+import { createIosTools } from './ios-tools.js';
 import { PerformanceService } from './performance.js';
 import { createPerformanceTools } from './performance-tools.js';
 import { CaseRecorder } from './recorder.js';
@@ -66,6 +68,8 @@ export { MultiDeviceRunService } from './multi-device.js';
 export { createMultiDeviceTools } from './multi-device-tools.js';
 export { OcrService, createOcrTapFallback, findOcrMatches, normalizeOcrText } from './ocr.js';
 export { createOcrTools } from './ocr-tools.js';
+export { IosWdaClient } from './ios-wda.js';
+export { createIosTools } from './ios-tools.js';
 
 interface DashboardWebServer {
   register(route: {
@@ -248,6 +252,11 @@ export function apply(ctx: Context, config: Config) {
   const multiDevice = new MultiDeviceRunService(runService);
   const ocr = new OcrService();
   adb.setOcrFallback(createOcrTapFallback(adb, ocr));
+  const ios = new IosWdaClient({
+    baseUrl: resolvedConfig.iosWdaBaseUrl,
+    dataDir: resolvedConfig.dataDir,
+    timeoutMs: resolvedConfig.iosWdaTimeoutMs,
+  });
   registerDashboardRoutes(ctx, dashboard, deviceActions, taskActions);
   const deliverables = new DeliverableService(
     runService,
@@ -273,6 +282,7 @@ export function apply(ctx: Context, config: Config) {
     ...createWhiteboxTools(whitebox),
     ...createMultiDeviceTools(multiDevice),
     ...createOcrTools(adb, ocr),
+    ...createIosTools(ios),
   ];
 
   for (const tool of tools) {
