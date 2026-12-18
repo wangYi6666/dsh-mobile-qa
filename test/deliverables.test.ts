@@ -6,6 +6,7 @@ import { access, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { DefectService } from '../src/defects.js';
 import { DeliverableService } from '../src/deliverables.js';
+import { RequirementService } from '../src/requirements.js';
 import { RunStore } from '../src/store.js';
 
 function tempDir(prefix: string) {
@@ -137,11 +138,32 @@ describe('DeliverableService', () => {
     const performanceApi = {
       list: (filter?: { limit?: number }) => store.listPerformanceSamples({ limit: filter?.limit }),
     };
+    const requirementsDir = path.join(baseDir, 'requirements');
+    mkdirSync(requirementsDir, { recursive: true });
+    writeFileSync(
+      path.join(requirementsDir, 'requirements.yaml'),
+      [
+        'version: 1',
+        'requirements:',
+        '  - id: REQ-1',
+        '    title: 已有需求',
+        '    acceptanceCriteria:',
+        '      - 应用能正常启动',
+        '  - id: REQ-2',
+        '    title: 尚未覆盖的需求',
+      ].join('\n'),
+    );
+    const requirementService = new RequirementService(
+      { getStore: async () => store },
+      requirementsDir,
+    );
+    await requirementService.importFile('requirements.yaml');
     const service = new DeliverableService(
       runApi,
       { casesDir, deliverablesDir },
       defectService,
       performanceApi,
+      requirementService,
     );
 
     const result = await service.generate({
@@ -158,6 +180,7 @@ describe('DeliverableService', () => {
       runCount: 2,
       defectCandidateCount: 1,
       performanceSampleCount: 1,
+      requirementCount: 2,
     });
     expect(result.warnings).toEqual([]);
 
@@ -204,7 +227,10 @@ describe('DeliverableService', () => {
 
     const requirementWorkbook = new ExcelJS.Workbook();
     await requirementWorkbook.xlsx.readFile(path.join(result.packageDir, '06_需求追踪矩阵.xlsx'));
-    expect(requirementWorkbook.getWorksheet('需求追踪矩阵')?.rowCount).toBe(3);
+    const requirementSheet = requirementWorkbook.getWorksheet('需求追踪矩阵');
+    expect(requirementSheet?.rowCount).toBe(4);
+    expect(requirementSheet?.getRow(2).getCell(2).value).toBe('已有需求');
+    expect(requirementSheet?.getRow(3).getCell(9).value).toBe('未覆盖');
 
     const performanceWorkbook = new ExcelJS.Workbook();
     await performanceWorkbook.xlsx.readFile(path.join(result.packageDir, '09_性能采样数据.xlsx'));

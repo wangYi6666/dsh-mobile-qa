@@ -10,7 +10,14 @@ import {
   parseCaseYaml,
   type TestCase,
 } from './cases.js';
-import type { DefectRecord, EvidenceRecord, PerformanceSample, RunDetails, RunRecord } from './store.js';
+import type {
+  DefectRecord,
+  EvidenceRecord,
+  PerformanceSample,
+  RequirementRecord,
+  RunDetails,
+  RunRecord,
+} from './store.js';
 
 export interface DeliverableRunApi {
   listRuns(limit?: number): Promise<RunRecord[]>;
@@ -23,6 +30,10 @@ export interface DeliverableDefectApi {
 
 export interface DeliverablePerformanceApi {
   list(filter?: { limit?: number }): Promise<PerformanceSample[]>;
+}
+
+export interface DeliverableRequirementApi {
+  list(limit?: number): Promise<RequirementRecord[]>;
 }
 
 export interface DeliverableConfig {
@@ -44,6 +55,7 @@ export interface DeliverableSummary {
   runCount: number;
   defectCandidateCount: number;
   performanceSampleCount: number;
+  requirementCount: number;
   warningCount: number;
 }
 
@@ -480,6 +492,7 @@ export class DeliverableService {
     private readonly config: DeliverableConfig,
     private readonly defectApi?: DeliverableDefectApi,
     private readonly performanceApi?: DeliverablePerformanceApi,
+    private readonly requirementApi?: DeliverableRequirementApi,
   ) {}
 
   private async loadCases(
@@ -779,33 +792,44 @@ export class DeliverableService {
     filePath: string,
     cases: TestCase[],
     runs: RunDetails[],
+    requirements: RequirementRecord[],
   ): Promise<void> {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'ai-phone-qa';
     workbook.created = new Date();
-    const requirementMap = new Map<string, TestCase[]>();
+    const requirementMap = new Map<string, { title: string; cases: TestCase[] }>();
+
+    for (const requirement of requirements) {
+      requirementMap.set(requirement.id, { title: requirement.title, cases: [] });
+    }
     for (const testCase of cases) {
-      const requirements = testCase.requirementIds.length > 0 ? testCase.requirementIds : ['未关联需求'];
-      for (const requirement of requirements) {
-        const list = requirementMap.get(requirement) ?? [];
-        list.push(testCase);
-        requirementMap.set(requirement, list);
+      const linked = testCase.requirementIds.length > 0 ? testCase.requirementIds : ['未关联需求'];
+      for (const requirement of linked) {
+        if (!requirementMap.has(requirement)) {
+          requirementMap.set(requirement, {
+            title: requirement === '未关联需求' ? '' : requirement,
+            cases: [],
+          });
+        }
+        requirementMap.get(requirement)?.cases.push(testCase);
       }
     }
 
-    const rows = [...requirementMap.entries()].map(([requirement, requirementCases]) => {
-      const latestRuns = requirementCases.map((testCase) => latestRunForCase(testCase.id, runs));
+    const rows = [...requirementMap.entries()].map(([requirement, entry]) => {
+      const latestRuns = entry.cases.map((testCase) => latestRunForCase(testCase.id, runs));
       const executed = latestRuns.filter((run) => run && run.status !== 'running').length;
       const passed = latestRuns.filter((run) => run?.status === 'passed').length;
       const failed = latestRuns.filter((run) => run?.status === 'failed').length;
       return {
         requirement,
-        caseCount: requirementCases.length,
-        caseIds: requirementCases.map((testCase) => testCase.id).join(', '),
+        title: entry.title,
+        caseCount: entry.cases.length,
+        caseIds: entry.cases.map((testCase) => testCase.id).join(', '),
         executed,
         passed,
         failed,
-        uncovered: requirementCases.length - executed,
+        uncovered: entry.cases.length - executed,
+        uncoveredRequirement: entry.cases.length === 0 ? '未覆盖' : '',
       };
     });
 
@@ -814,12 +838,14 @@ export class DeliverableService {
       '需求追踪矩阵',
       [
         { header: '需求编号', key: 'requirement', width: 24 },
+        { header: '需求标题', key: 'title', width: 32 },
         { header: '关联用例数', key: 'caseCount', width: 12 },
         { header: '关联用例', key: 'caseIds', width: 50 },
         { header: '已执行', key: 'executed', width: 10 },
         { header: '通过', key: 'passed', width: 10 },
         { header: '失败', key: 'failed', width: 10 },
         { header: '未执行', key: 'uncovered', width: 10 },
+        { header: '覆盖状态', key: 'uncoveredRequirement', width: 12 },
       ],
       rows,
     );
@@ -876,6 +902,7 @@ export class DeliverableService {
     const persistedDefects = this.defectApi ? await this.defectApi.list({ limit: 500 }) : [];
     const defects = this.buildDefectCandidates(runs, cases, persistedDefects);
     const performanceSamples = this.performanceApi ? await this.performanceApi.list({ limit: 500 }) : [];
+    const requirements = this.requirementApi ? await this.requirementApi.list(500) : [];
 
     const baseName = sanitizeFilePart(input.outputName?.trim() || `${projectName}_AI真机测试交付包_${version}`);
     let packageDir = path.join(this.config.deliverablesDir, baseName);
@@ -916,7 +943,7 @@ export class DeliverableService {
       await writeSummaryDocx(filePath, { projectName, version, generatedAt, cases, runs, defects });
     });
     await writeTracked('06_需求追踪矩阵.xlsx', async (filePath) => {
-      await this.writeRequirementMatrix(filePath, cases, runs);
+      await this.writeRequirementMatrix(filePath, cases, runs, requirements);
     });
     if (performanceSamples.length > 0) {
       await writeTracked('08_性能分析报告.docx', async (filePath) => {
@@ -945,6 +972,7 @@ export class DeliverableService {
       `- 执行记录：${runs.length}`,
       `- 缺陷清单：${defects.length}`,
       `- 性能采样：${performanceSamples.length}`,
+      `- 需求：${requirements.length}`,
       '',
       '## 文件说明',
       '',
@@ -974,6 +1002,7 @@ export class DeliverableService {
       runCount: runs.length,
       defectCandidateCount: defects.length,
       performanceSampleCount: performanceSamples.length,
+      requirementCount: requirements.length,
       warnings,
       files,
     };
@@ -995,6 +1024,7 @@ export class DeliverableService {
         runCount: runs.length,
         defectCandidateCount: defects.length,
         performanceSampleCount: performanceSamples.length,
+        requirementCount: requirements.length,
         warningCount: warnings.length,
       },
       warnings,

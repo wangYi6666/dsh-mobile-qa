@@ -5,6 +5,7 @@ import { resolveConfig } from '../src/config.js';
 import { DefectService } from '../src/defects.js';
 import { DeliverableService } from '../src/deliverables.js';
 import { PerformanceService } from '../src/performance.js';
+import { RequirementService } from '../src/requirements.js';
 import { RunService } from '../src/runner.js';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -18,6 +19,7 @@ const config = resolveConfig({
   adbPath,
   dataDir: path.join(root, 'data'),
   casesDir: path.join(root, 'cases'),
+  requirementsDir: path.join(root, 'requirements'),
   deliverablesDir: path.join(root, 'data', 'deliverables'),
   commandTimeoutMs: Number(process.env.ADB_TIMEOUT_MS ?? 20000),
 });
@@ -26,6 +28,7 @@ const adb = new AdbClient(config);
 const runService = new RunService(adb, config);
 const defectService = new DefectService(runService);
 const performanceService = new PerformanceService(adb, runService);
+const requirementService = new RequirementService(runService, config.requirementsDir);
 const deliverables = new DeliverableService(
   runService,
   {
@@ -34,6 +37,7 @@ const deliverables = new DeliverableService(
   },
   defectService,
   performanceService,
+  requirementService,
 );
 
 async function main() {

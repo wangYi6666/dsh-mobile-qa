@@ -8,6 +8,8 @@ import { createDeliverableTools } from './deliverable-tools.js';
 import { PerformanceService } from './performance.js';
 import { createPerformanceTools } from './performance-tools.js';
 import { CaseRecorder } from './recorder.js';
+import { RequirementService } from './requirements.js';
+import { createRequirementTools } from './requirement-tools.js';
 import { createRecorderTools } from './recorder-tools.js';
 import { createRunTools } from './run-tools.js';
 import { RunService } from './runner.js';
@@ -34,6 +36,8 @@ export { DefectService } from './defects.js';
 export { createDefectTools } from './defect-tools.js';
 export { PerformanceService } from './performance.js';
 export { createPerformanceTools } from './performance-tools.js';
+export { RequirementService, parseRequirementsContent, resolveRequirementPath } from './requirements.js';
+export { createRequirementTools } from './requirement-tools.js';
 
 export function apply(ctx: Context, config: Config) {
   const resolvedConfig = resolveConfig(config);
@@ -42,6 +46,7 @@ export function apply(ctx: Context, config: Config) {
   const recorder = new CaseRecorder(resolvedConfig.casesDir);
   const defects = new DefectService(runService);
   const performance = new PerformanceService(adb, runService);
+  const requirements = new RequirementService(runService, resolvedConfig.requirementsDir);
   const deliverables = new DeliverableService(
     runService,
     {
@@ -50,6 +55,7 @@ export function apply(ctx: Context, config: Config) {
     },
     defects,
     performance,
+    requirements,
   );
   const tools = [
     ...createPhoneTools(adb, recorder),
@@ -58,6 +64,7 @@ export function apply(ctx: Context, config: Config) {
     ...createDeliverableTools(deliverables),
     ...createDefectTools(defects),
     ...createPerformanceTools(performance),
+    ...createRequirementTools(requirements),
   ];
 
   for (const tool of tools) {

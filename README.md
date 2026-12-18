@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**，并进入 **Phase 4：性能采集与交付报告集成**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入与追踪矩阵集成**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -8,7 +8,8 @@ Cordis 插件 id：`ai-phone-qa`
 Phase 1 实现与真机验证报告：[docs/PHASE1_REPORT.md](docs/PHASE1_REPORT.md)  
 Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)  
 Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)  
-Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
+Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)  
+需求导入与追踪报告：[docs/REQUIREMENTS_REPORT.md](docs/REQUIREMENTS_REPORT.md)
 
 ## 当前能力
 
@@ -46,6 +47,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
 - BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
 - 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
+- Word/PDF 需求文档解析和从需求自动生成用例。
 - 白盒覆盖率、iOS/Mac 节点、多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
@@ -105,6 +107,7 @@ dsh --profile ai-phone-qa-test --dump-config
     dataDir: 'D:\ai-phone-qa\data'
     casesDir: 'D:\ai-phone-qa\cases'
     deliverablesDir: 'D:\ai-phone-qa\data\deliverables'
+    requirementsDir: 'D:\ai-phone-qa\requirements'
     commandTimeoutMs: 20000
     allowUnicodeViaAdbKeyboard: false
     adbKeyboardPackage: 'com.android.adbkeyboard'
@@ -119,6 +122,7 @@ dsh --profile ai-phone-qa-test --dump-config
 | `dataDir` | `~/.ai-phone-qa` | 截图、UI XML、日志、临时文件、运行数据库和默认用例目录 |
 | `casesDir` | `<dataDir>/cases` | YAML 测试用例目录；不传绝对 `casePath` 时按此目录解析 |
 | `deliverablesDir` | `<dataDir>/deliverables` | 客户交付包输出目录 |
+| `requirementsDir` | `<dataDir>/requirements` | 需求文件目录；相对 `filePath` 按此目录解析 |
 | `commandTimeoutMs` | `20000` | 单次 ADB 命令超时时间 |
 | `allowUnicodeViaAdbKeyboard` | `false` | 是否允许通过 ADBKeyboard 输入中文/Unicode |
 | `adbKeyboardPackage` | `com.android.adbkeyboard` | ADBKeyboard 的包名 |
@@ -228,6 +232,14 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_collect_performance` | 采集指定 Android 包的 PSS/RSS/Swap、CPU、帧率统计和百分位性能快照 |
 | `phone_list_performance` | 按包名、设备、Run、用例查询持久化性能采样 |
 
+需求工具：
+
+| 工具 | 用途 |
+|---|---|
+| `phone_import_requirements` | 导入 YAML/JSON/Markdown/文本需求文件，按需求 ID 新增或更新 |
+| `phone_list_requirements` | 列出已导入需求 |
+| `phone_get_requirement` | 查询需求描述和验收标准 |
+
 ## 用例示例和运行
 
 仓库包含 [cases/calculator-7x8.yaml](cases/calculator-7x8.yaml)，它使用 Xiaomi 计算器验证 `7 × 8 = 56`。在本地开发环境可以运行：
@@ -332,6 +344,42 @@ pnpm exec tsx scripts/record-case.ts
 - 录制时记录成功操作，失败操作不会进入草稿。
 - 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
 - 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
+
+## 需求导入与追踪
+
+支持的格式：
+
+- YAML/JSON：
+  - `id`、`title`、可选 `description`、`acceptanceCriteria`、`priority`。
+  - 顶层对象包含 `requirements` 数组。
+- Markdown/文本：
+  - 使用标题，例如 `## REQ-LOGIN-001 登录功能`。
+  - 标题下普通段落作为描述。
+  - “验收标准”/“acceptance criteria”下的 `- ` 列表项作为验收标准。
+  - 标题 ID 需包含数字或使用方括号形式，如 `## [REQ-1] 登录`。
+
+导入：
+
+```text
+phone_import_requirements({ filePath: "calculator-requirements.yaml" })
+phone_list_requirements({ limit: 100 })
+phone_get_requirement({ requirementId: "DEMO-CALC-001" })
+```
+
+示例文件：[requirements/calculator-requirements.yaml](requirements/calculator-requirements.yaml)
+
+本地导入脚本：
+
+```powershell
+pnpm exec tsx scripts/import-requirements.ts
+```
+
+追踪规则：
+
+- YAML 测试用例通过 `requirementIds` 关联需求。
+- 交付包 `06_需求追踪矩阵.xlsx` 同时列出已导入需求（包括无用例覆盖的需求）和用例中引用的需求 ID。
+- 未关联任何需求的用例归入“未关联需求”。
+- 当前未解析 Word/PDF 需求文件，也未自动从需求生成测试用例；AI 可以读取需求清单后通过文件工具编写 YAML 用例。
 
 ## 性能采集
 
@@ -480,6 +528,7 @@ pnpm exec tsx scripts/record-case.ts       # 真实探索录制并生成 YAML �
 pnpm exec tsx scripts/generate-deliverables.ts  # 根据用例与运行记录生成客户交付包
 pnpm exec tsx scripts/defect-demo.ts       # 创建并确认一个缺陷生命周期演示记录
 pnpm exec tsx scripts/performance-demo.ts  # 真机采集包级性能快照
+pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 ```
 
 这些脚本默认使用 `.tools/platform-tools/adb`；通过环境变量 `ADB_PATH`、`DEVICE`、`ADB_TIMEOUT_MS` 可以覆盖。
@@ -501,3 +550,4 @@ pnpm exec tsx scripts/performance-demo.ts  # 真机采集包级性能快照
 - `v0.3.0`：新增客户交付包生成：测试计划/总结 Word、测试用例/执行记录/缺陷清单/需求矩阵 Excel、YAML 自动化脚本、证据附件和 ZIP 打包。
 - `v0.3.1`：新增缺陷存储与生命周期工具、指纹去重、从失败运行生成缺陷，并将持久化缺陷集成到交付包。
 - `v0.4.0`：新增 Android 包级性能采集、SQLite 性能样本和交付包性能分析报告/采样数据工作簿。
+- `v0.4.1`：新增需求文件导入（YAML/JSON/Markdown/文本）、需求注册表和交付包需求追踪矩阵集成。

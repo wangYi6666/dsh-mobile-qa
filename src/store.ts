@@ -155,6 +155,26 @@ export interface UpdateDefectInput {
   analysis?: string;
 }
 
+export interface RequirementRecord {
+  id: string;
+  title: string;
+  description?: string;
+  acceptanceCriteria: string[];
+  sourcePath?: string;
+  priority?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertRequirementInput {
+  id: string;
+  title: string;
+  description?: string;
+  acceptanceCriteria?: string[];
+  sourcePath?: string;
+  priority?: string;
+}
+
 export interface PerformanceSample {
   id: number;
   serial: string;
@@ -286,6 +306,19 @@ function rowToStep(row: Row, evidenceRows: EvidenceRecord[]): StepResultRecord {
 
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === 'number' ? value : undefined;
+}
+
+function rowToRequirement(row: Row): RequirementRecord {
+  return {
+    id: requiredString(row.id),
+    title: requiredString(row.title),
+    ...(optionalString(row.description) ? { description: optionalString(row.description) } : {}),
+    acceptanceCriteria: parseJsonValue<string[]>(row.acceptance_criteria_json, []),
+    ...(optionalString(row.source_path) ? { sourcePath: optionalString(row.source_path) } : {}),
+    ...(optionalString(row.priority) ? { priority: optionalString(row.priority) } : {}),
+    createdAt: requiredString(row.created_at),
+    updatedAt: requiredString(row.updated_at),
+  };
 }
 
 function rowToPerformanceSample(row: Row): PerformanceSample {
@@ -451,6 +484,17 @@ CREATE TABLE IF NOT EXISTS performance_samples (
   metadata_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_performance_package ON performance_samples(package_name, captured_at DESC);
+
+CREATE TABLE IF NOT EXISTS requirements (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT,
+  acceptance_criteria_json TEXT,
+  source_path TEXT,
+  priority TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export class RunStore {
@@ -879,6 +923,59 @@ export class RunStore {
       params,
     );
     return rows.map(rowToPerformanceSample);
+  }
+
+  async upsertRequirement(input: UpsertRequirementInput): Promise<RequirementRecord> {
+    const existing = await this.getRequirement(input.id);
+    const now = new Date().toISOString();
+    const acceptance = JSON.stringify(input.acceptanceCriteria ?? []);
+    if (existing) {
+      this.run(
+        `UPDATE requirements
+         SET title = ?, description = ?, acceptance_criteria_json = ?, source_path = ?, priority = ?, updated_at = ?
+         WHERE id = ?`,
+        [
+          input.title,
+          input.description ?? null,
+          acceptance,
+          input.sourcePath ?? null,
+          input.priority ?? null,
+          now,
+          input.id,
+        ],
+      );
+    } else {
+      this.run(
+        `INSERT INTO requirements
+         (id, title, description, acceptance_criteria_json, source_path, priority, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          input.id,
+          input.title,
+          input.description ?? null,
+          acceptance,
+          input.sourcePath ?? null,
+          input.priority ?? null,
+          now,
+          now,
+        ],
+      );
+    }
+    await this.persist();
+    const record = await this.getRequirement(input.id);
+    if (!record) throw new PluginError('REQUIREMENT_WRITE_FAILED', 'Requirement record was not persisted.');
+    return record;
+  }
+
+  async getRequirement(requirementId: string): Promise<RequirementRecord | null> {
+    const row = this.queryOne<Row>('SELECT * FROM requirements WHERE id = ?', [requirementId]);
+    return row ? rowToRequirement(row) : null;
+  }
+
+  async listRequirements(limit = 200): Promise<RequirementRecord[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const rows = this.queryAll<Row>('SELECT * FROM requirements ORDER BY id ASC LIMIT ?', [safeLimit]);
+    return rows.map(rowToRequirement);
   }
 }
 
