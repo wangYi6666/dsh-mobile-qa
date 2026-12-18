@@ -161,7 +161,7 @@ pnpm pack --pack-destination dist
 dsh plugin --profile my-phone-qa add -w .\dist\dsh-plugin-ai-phone-qa-0.13.0.tgz
 ```
 
-> `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-plugin-ai-phone-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。
+> `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-plugin-ai-phone-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。`desktop` profile 由 Electron 桌面端独占管理，普通 `dsh plugin` CLI 可能被拒绝（`profile "desktop" is managed exclusively by the Electron application`）；此时请使用桌面端 **Plugins** 页面安装本地 tgz，或使用桌面端自带的 CLI。
 
 ### 2. 配置插件
 

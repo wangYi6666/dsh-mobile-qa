@@ -161,7 +161,7 @@ Install the package into a DSH profile:
 dsh plugin --profile my-phone-qa add -w .\dist\dsh-plugin-ai-phone-qa-0.13.0.tgz
 ```
 
-> Replace `my-phone-qa` with your profile name, for example `desktop`. Some pnpm versions require `-w` and otherwise report `ERR_PNPM_ADDING_TO_ROOT`. After installation DSH appends `dsh-plugin-ai-phone-qa` to the profile's bundle list. The profile must include `@deepseek-ai/dsh-web-app` to display the "AI 真机测试" settings page. To use it in the current desktop DSH, install into the `desktop` profile and restart DSH.
+> Replace `my-phone-qa` with your profile name, for example `desktop`. Some pnpm versions require `-w` and otherwise report `ERR_PNPM_ADDING_TO_ROOT`. After installation DSH appends `dsh-plugin-ai-phone-qa` to the profile's bundle list. The profile must include `@deepseek-ai/dsh-web-app` to display the "AI 真机测试" settings page. To use it in the current desktop DSH, install into the `desktop` profile and restart DSH. The `desktop` profile is managed exclusively by the Electron desktop app; a generic `dsh plugin` CLI may be refused with `profile "desktop" is managed exclusively by the Electron application`. In that case use the desktop **Plugins** page to install the local tgz, or use the desktop app's bundled CLI.
 
 ### 2. Configure the plugin
 
