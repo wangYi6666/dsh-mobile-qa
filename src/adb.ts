@@ -113,8 +113,34 @@ export interface TapTextResult {
     resourceId: string;
     className: string;
   };
+  fallback?: {
+    strategy: 'ocr';
+    lineText: string;
+    matchedCount: number;
+    screenshotPath?: string;
+    engine?: string;
+    language?: string;
+  };
   error?: ToolError;
 }
+
+export interface TapTextFallbackMatch {
+  x: number;
+  y: number;
+  bounds: { left: number; top: number; right: number; bottom: number };
+  matchedCount: number;
+  lineText: string;
+  screenshotPath?: string;
+  ocrEngine?: string;
+  ocrLanguage?: string;
+}
+
+export type TapTextFallback = (
+  serial: string,
+  text: string,
+  options: { exact?: boolean; index?: number },
+  signal?: AbortSignal,
+) => Promise<TapTextFallbackMatch | undefined>;
 
 export interface TapTextCacheEntry {
   key: string;
@@ -547,6 +573,7 @@ export class AdbClient implements PhoneAdbApi {
   private readonly tmpDir: string;
   private tapCache?: Map<string, TapTextCacheEntry>;
   private tapCacheLoaded = false;
+  private ocrFallback?: TapTextFallback;
 
   constructor(private readonly config: ResolvedPhoneConfig) {
     this.tmpDir = path.join(config.dataDir, 'tmp');
@@ -686,6 +713,49 @@ export class AdbClient implements PhoneAdbApi {
     const filePath = path.join(dir, `${prefix}-${stamp}-${randomUUID().slice(0, 8)}.${extension}`);
     await writeFile(filePath, data);
     return filePath;
+  }
+
+  setOcrFallback(fallback: TapTextFallback | undefined): void {
+    this.ocrFallback = fallback;
+  }
+
+  private async tapUsingOcrFallback(
+    serial: string,
+    text: string,
+    exact: boolean,
+    index: number,
+    signal?: AbortSignal,
+  ): Promise<TapTextResult | undefined> {
+    if (!this.ocrFallback) return undefined;
+    try {
+      const match = await this.ocrFallback(serial, text, { exact, index }, signal);
+      if (!match) return undefined;
+      const tapped = await this.tap(serial, match.x, match.y, signal);
+      return {
+        ok: true,
+        serial,
+        text,
+        matchedCount: match.matchedCount,
+        tapped: {
+          x: tapped.x,
+          y: tapped.y,
+          matchedBy: 'text',
+          resourceId: 'ocr',
+          className: 'ocr',
+          bounds: match.bounds,
+        },
+        fallback: {
+          strategy: 'ocr',
+          lineText: match.lineText,
+          matchedCount: match.matchedCount,
+          ...(match.screenshotPath ? { screenshotPath: match.screenshotPath } : {}),
+          ...(match.ocrEngine ? { engine: match.ocrEngine } : {}),
+          ...(match.ocrLanguage ? { language: match.ocrLanguage } : {}),
+        },
+      };
+    } catch {
+      return undefined;
+    }
   }
 
   private tapCachePath(): string {
@@ -1081,7 +1151,14 @@ export class AdbClient implements PhoneAdbApi {
       }
     }
 
-    const dump = await this.dumpUi(resolved, signal);
+    let dump: UiDumpResult;
+    try {
+      dump = await this.dumpUi(resolved, signal);
+    } catch (error) {
+      const fallback = await this.tapUsingOcrFallback(resolved, text, exact, index, signal);
+      if (fallback) return fallback;
+      throw error;
+    }
     const matches = findTextMatches(dump.nodes, text, exact);
 
     if (matches.length === 0) {
@@ -1117,6 +1194,8 @@ export class AdbClient implements PhoneAdbApi {
           };
         }
       }
+      const fallback = await this.tapUsingOcrFallback(dump.serial, text, exact, index, signal);
+      if (fallback) return fallback;
       return {
         ok: false,
         serial: dump.serial,
@@ -1132,6 +1211,8 @@ export class AdbClient implements PhoneAdbApi {
 
     const chosen = matches[index];
     if (!chosen?.node.center || !chosen.node.bounds) {
+      const fallback = await this.tapUsingOcrFallback(dump.serial, text, exact, index, signal);
+      if (fallback) return fallback;
       return {
         ok: false,
         serial: dump.serial,

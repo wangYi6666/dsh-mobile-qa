@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import type { PhoneAdbApi, TapTextFallback } from './adb.js';
 import { PluginError } from './errors.js';
 
 export interface OcrWord {
@@ -202,4 +203,36 @@ export class OcrService {
     }
     return parsed as OcrResult;
   }
+}
+
+export function createOcrTapFallback(
+  adb: Pick<PhoneAdbApi, 'screenshot'>,
+  ocr: OcrService,
+): TapTextFallback {
+  return async (serial, text, options, signal) => {
+    try {
+      const screenshot = await adb.screenshot(serial, signal);
+      const result = await ocr.recognize(screenshot.path, signal);
+      const matches = findOcrMatches(result, text, options.exact ?? false);
+      const match = matches[options.index ?? 0];
+      if (!match) return undefined;
+      return {
+        x: match.center.x,
+        y: match.center.y,
+        bounds: {
+          left: match.bounds.x,
+          top: match.bounds.y,
+          right: match.bounds.x + match.bounds.width,
+          bottom: match.bounds.y + match.bounds.height,
+        },
+        matchedCount: matches.length,
+        lineText: match.lineText,
+        screenshotPath: screenshot.path,
+        ocrEngine: result.engine,
+        ocrLanguage: result.language,
+      };
+    } catch {
+      return undefined;
+    }
+  };
 }

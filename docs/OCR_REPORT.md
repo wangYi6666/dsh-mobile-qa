@@ -1,7 +1,7 @@
 # OCR 文本定位报告
 
 日期：2026-12-18  
-版本：`dsh-plugin-ai-phone-qa@0.11.0`
+版本：`dsh-plugin-ai-phone-qa@0.12.0`
 
 ## 完成范围
 
@@ -40,6 +40,28 @@
 - `phone_ocr_tap_text`：截图、识别、定位并点击。
 
 插件工具总数达到 **49 个**。
+
+### 4. tapText 自动 OCR 回退
+
+`AdbClient.tapText` 现在会在以下情况调用 OCR：
+
+1. UI dump 抛出错误/超时。
+2. UI dump 成功但目标文本不存在。
+3. 文本匹配数量不足，`index` 越界。
+
+回退链：
+
+```text
+视觉缓存 → UI dump → 缓存 resourceId 自愈 → OCR 截图回退
+```
+
+OCR 成功后：
+
+- 按 OCR 单词/文本边界点击。
+- 返回 `fallback.strategy = "ocr"`、识别行文本、匹配数和截图路径。
+- 执行器将 OCR 回退信息写入步骤 details。
+- OCR 截图保存为 `ocr-screenshot` 证据。
+- OCR 失败时保留原始 UI dump 错误，不覆盖根因。
 
 ## 真实验证
 
@@ -87,17 +109,22 @@ Windows OCR 识别结果：
 - 单词级点击中心。
 - 精确整行匹配与缺失文本。
 
-全量测试结果：
+全量新增 `test/ocr-fallback.test.ts`：
+
+- 从 OCR 词边界生成回退点击目标。
+- UI dump 失败时使用 OCR 成功点击。
+- OCR 无匹配时保留原始 UI 错误。
+
+测试结果：
 
 ```text
-Test Files  22 passed (22)
-Tests       71 passed (71)
+Test Files  23 passed (23)
+Tests       74 passed (74)
 ```
 
 ## 当前限制
 
 - OCR 仅在 Windows 上可用，依赖系统 OCR 语言包；当前环境识别语言为 `zh-Hans-CN`。
-- 尚未把 OCR 自动接入 `phone_tap_text` 的 UI dump 失败回退链。
 - 尚未把 OCR 文本用于 `phone_assert_text` 或 runner 断言。
 - 不同分辨率、缩放和模糊屏幕会降低准确率。
 - OCR 的坐标是整屏截图坐标，不处理旋转、图片缩放或状态栏偏移。
@@ -105,7 +132,6 @@ Tests       71 passed (71)
 
 ## 下一步
 
-1. 在 `phone_tap_text` 的 UI dump 失败或 `TEXT_NOT_FOUND` 时增加受控 OCR 回退。
-2. 增加 OCR 文本断言等待。
-3. 增加 iOS/Mac 节点。
-4. 继续完善客户端任务启动/停止、实时日志和自愈状态机。
+1. 增加 OCR 文本断言等待。
+2. 增加 iOS/Mac 节点。
+3. 继续完善客户端任务启动/停止、实时日志和自愈状态机。

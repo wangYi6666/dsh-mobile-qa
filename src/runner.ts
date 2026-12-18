@@ -155,8 +155,16 @@ export class TestRunner {
             text: step.text,
             matchedCount: result.matchedCount,
             tapped: result.tapped,
+            ...(result.cache ? { cache: result.cache } : {}),
+            ...(result.selfHeal ? { selfHeal: result.selfHeal } : {}),
+            ...(result.fallback ? { fallback: result.fallback } : {}),
           },
-          evidence: result.xmlPath ? [{ kind: 'ui', path: result.xmlPath }] : [],
+          evidence: [
+            ...(result.xmlPath ? [{ kind: 'ui', path: result.xmlPath }] : []),
+            ...(result.fallback?.screenshotPath
+              ? [{ kind: 'ocr-screenshot', path: result.fallback.screenshotPath }]
+              : []),
+          ],
         };
       }
       case 'swipe': {

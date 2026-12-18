@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AdbClient } from '../src/adb.js';
 import { resolveConfig } from '../src/config.js';
+import { OcrService, createOcrTapFallback } from '../src/ocr.js';
 import { RunService } from '../src/runner.js';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -20,6 +21,7 @@ const config = resolveConfig({
 });
 
 const adb = new AdbClient(config);
+adb.setOcrFallback(createOcrTapFallback(adb, new OcrService()));
 const service = new RunService(adb, config);
 const casePath = process.argv[2] ?? 'calculator-7x8.yaml';
 

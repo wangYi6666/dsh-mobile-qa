@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**、**客户端无线调试配对/连接/断开、任务取消与设备状态展示**、**多设备并发执行同一用例**，以及 **Windows 内置 OCR 文本定位与点击**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**、**带视觉校验的 tapText 操作缓存**、**缓存 resourceId 的受控自愈**、**客户端任务中心数据接入**、**客户端无线调试配对/连接/断开、任务取消与设备状态展示**、**多设备并发执行同一用例**、**Windows 内置 OCR 文本定位与点击**，以及 **UI 不可用时的自动 OCR 回退**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -57,7 +57,7 @@ OCR 报告：[docs/OCR_REPORT.md](docs/OCR_REPORT.md)
 - 由 AI/测试人员完善需求用例草稿（当前已支持生成可编辑骨架和占位断言）。
 - 覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
 - iOS/Mac 节点。
-- `tapText` 自动 OCR 回退（当前 OCR 是独立工具），以及任务启动/停止、实时日志和完整自愈状态机。
+- 任务启动/停止、实时日志和完整自愈状态机。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
 ## 环境要求
@@ -471,11 +471,13 @@ phone_ocr_tap_text({ text: "计算", serial: "192.168.1.20:5555" })
 - 匹配时会忽略空白字符，支持中文 OCR 常见的“计 算”这类分词。
 - 点击按词级边界计算中心，而不是整行中心。
 - 支持 `exact`、`index` 和 `serial` 参数。
+- `phone_tap_text` 的自动回退顺序：视觉缓存 → UI dump → 缓存 resourceId 自愈 → OCR 截图回退。
+- OCR 回退结果会写入步骤 details，并把 OCR 截图作为 `ocr-screenshot` 证据。
 
 限制：
 
 - 仅在 Windows 上可用，需要系统安装对应的 OCR 语言包（当前机器为 `zh-Hans-CN`）。
-- 当前是独立 OCR 工具，尚未自动接入 `phone_tap_text` 的失败回退。
+- OCR 回退只在 UI dump 失败或文本无法定位时触发，正常 UI 路径不会额外 OCR。
 - 不替代 `phone_assert_text` 的等待/轮询断言流程。
 - 分辨率、缩放、模糊文字和复杂背景会降低准确率。
 
@@ -823,3 +825,4 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.9.1`：新增客户端设备断开按钮、最近运行取消按钮和 Host 任务取消接口。
 - `v0.10.0`：新增 `phone_run_case_multi` 多设备并发执行同一用例。
 - `v0.11.0`：新增 Windows 内置 OCR、截图 OCR 和按 OCR 文本点击工具。
+- `v0.12.0`：将 OCR 自动接入 `tapText` 的 UI dump/文本缺失回退链，并记录步骤详情和截图证据。
