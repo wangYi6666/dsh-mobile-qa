@@ -1,7 +1,7 @@
 # 需求导入与追踪报告
 
 日期：2026-12-18  
-版本：`dsh-plugin-ai-phone-qa@0.4.1`
+版本：`dsh-plugin-ai-phone-qa@0.4.2`
 
 ## 完成范围
 
@@ -11,6 +11,10 @@
 
 - YAML/JSON 需求文件。
 - Markdown/文本需求文件。
+- Word `.docx` 需求文件：`mammoth` 提取文本后按文本规则解析。
+- PDF `.pdf` 需求文件：`pdf-parse` 提取文本后按文本规则解析。
+- 纯文本行支持 `REQ-001 登录功能` 形式。
+- 旧版 `.doc` 不支持。
 - YAML/JSON 顶层结构：`requirements` 数组，需求字段 `id`、`title`、可选 `description`、`acceptanceCriteria`、`priority`。
 - Markdown 标题格式：`## REQ-LOGIN-001 登录功能`，标题下普通段落作为描述，“验收标准”下的项目符号作为验收标准。
 
@@ -80,13 +84,16 @@ D:\ai-phone-qa\data\deliverables\calculator-smoke-delivery_2026-12-18T13-01-39-4
 
 ```text
 Test Files  12 passed (12)
-Tests       43 passed (43)
+Tests       46 passed (46)
 ```
 
 新增覆盖：
 
 - Markdown 标题、描述、验收标准解析。
+- 纯文本需求行解析。
 - YAML 需求文件解析。
+- DOCX 需求导入（mammoth）。
+- PDF 需求导入（pdf-parse）。
 - 需求导入、更新、查询。
 - 缺失文件错误。
 - 需求矩阵标题和未覆盖状态。
@@ -94,7 +101,7 @@ Tests       43 passed (43)
 
 ## 尚未完成
 
-- Word/PDF 需求文档解析。
+- 旧版 `.doc` 文档解析。
 - 从需求自动生成/补充 YAML 测试用例（当前由 AI 读取需求后编写）。
 - 需求的版本差异分析和变更影响追踪。
 - 用例与验收标准的逐条覆盖矩阵（当前是需求到用例级）。
@@ -102,7 +109,6 @@ Tests       43 passed (43)
 
 ## 下一步
 
-1. 实现 Word/PDF 需求文本提取。
-2. 支持需求到验收标准的自动用例设计和缺失用例提醒。
-3. 实现客户端设置页和任务中心。
-4. 进入白盒覆盖率、iOS 和多设备阶段。
+1. 支持需求到验收标准的自动用例设计和缺失用例提醒。
+2. 实现客户端设置页和任务中心。
+3. 进入白盒覆盖率、iOS 和多设备阶段。

@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-ai-phone-qa",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "AI real-device testing plugin for DeepSeek Harness: Android ADB control, evidence capture, and test automation foundations.",
   "type": "module",
   "main": "./lib/index.js",
@@ -54,6 +54,8 @@
     "adm-zip": "^0.6.1",
     "docx": "^9.17.0",
     "exceljs": "^4.4.0",
+    "mammoth": "^1.13.1",
+    "pdf-parse": "^2.4.5",
     "sql.js": "^1.17.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"

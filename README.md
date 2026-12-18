@@ -47,7 +47,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
 - BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
 - 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
-- Word/PDF 需求文档解析和从需求自动生成用例。
+- 从需求自动生成测试用例。
 - 白盒覆盖率、iOS/Mac 节点、多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
@@ -354,9 +354,13 @@ pnpm exec tsx scripts/record-case.ts
   - 顶层对象包含 `requirements` 数组。
 - Markdown/文本：
   - 使用标题，例如 `## REQ-LOGIN-001 登录功能`。
+  - 也支持纯文本行，例如 `REQ-LOGIN-001 登录功能`。
   - 标题下普通段落作为描述。
   - “验收标准”/“acceptance criteria”下的 `- ` 列表项作为验收标准。
   - 标题 ID 需包含数字或使用方括号形式，如 `## [REQ-1] 登录`。
+- Word `.docx`：使用 mammoth 提取文本后按上述文本规则解析。
+- PDF `.pdf`：使用 pdf-parse 提取文本后按上述文本规则解析。
+- 旧版 `.doc` 暂不支持，需先转换为 `.docx`、PDF、Markdown 或 YAML。
 
 导入：
 
@@ -379,7 +383,7 @@ pnpm exec tsx scripts/import-requirements.ts
 - YAML 测试用例通过 `requirementIds` 关联需求。
 - 交付包 `06_需求追踪矩阵.xlsx` 同时列出已导入需求（包括无用例覆盖的需求）和用例中引用的需求 ID。
 - 未关联任何需求的用例归入“未关联需求”。
-- 当前未解析 Word/PDF 需求文件，也未自动从需求生成测试用例；AI 可以读取需求清单后通过文件工具编写 YAML 用例。
+- 当前不解析旧版 `.doc` 文件，也未自动从需求生成测试用例；AI 可以读取需求清单后通过文件工具编写 YAML 用例。
 
 ## 性能采集
 
@@ -551,3 +555,4 @@ pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 - `v0.3.1`：新增缺陷存储与生命周期工具、指纹去重、从失败运行生成缺陷，并将持久化缺陷集成到交付包。
 - `v0.4.0`：新增 Android 包级性能采集、SQLite 性能样本和交付包性能分析报告/采样数据工作簿。
 - `v0.4.1`：新增需求文件导入（YAML/JSON/Markdown/文本）、需求注册表和交付包需求追踪矩阵集成。
+- `v0.4.2`：新增 DOCX/PDF 需求文本提取和导入。

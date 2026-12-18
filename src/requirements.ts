@@ -42,7 +42,7 @@ export function resolveRequirementPath(filePath: string, requirementsDir: string
   return path.isAbsolute(trimmed) ? trimmed : path.resolve(requirementsDir, trimmed);
 }
 
-function parseMarkdownRequirements(text: string): ParsedRequirement[] {
+export function parseTextRequirements(text: string): ParsedRequirement[] {
   const requirements: ParsedRequirement[] = [];
   let current: { id: string; title: string; body: string[] } | null = null;
   let fenced = false;
@@ -80,17 +80,21 @@ function parseMarkdownRequirements(text: string): ParsedRequirement[] {
   };
 
   for (const line of text.split(/\r?\n/)) {
-    if (/^```/.test(line.trim())) {
+    const trimmedLine = line.trim();
+    if (/^```/.test(trimmedLine)) {
       fenced = !fenced;
     }
     if (fenced) continue;
 
     const heading =
-      /^#{1,4}\s+(?:\[([A-Za-z][A-Za-z0-9._-]*)\]|([A-Z]{2,}[A-Z0-9]*[-_][A-Za-z0-9_-]+))\s*[:：-]?\s*(.+?)\s*$/.exec(line);
-    if (heading) {
+      /^#{1,4}\s+(?:\[([A-Za-z][A-Za-z0-9._-]*)\]|([A-Z]{2,}[A-Z0-9]*[-_][A-Za-z0-9_-]+))\s*[:：-]?\s*(.+?)\s*$/.exec(trimmedLine);
+    const plainHeading =
+      /^(?:\[([A-Za-z][A-Za-z0-9._-]*)\]|([A-Z]{2,}[A-Z0-9]*[-_][A-Za-z0-9_-]+))\s*[:：-]?\s+(.+?)\s*$/.exec(trimmedLine);
+    const match = heading ?? plainHeading;
+    if (match) {
       finish();
-      const id = heading[1] ?? heading[2];
-      const title = heading[3];
+      const id = match[1] ?? match[2];
+      const title = match[3];
       if (id && title) current = { id, title, body: [] };
       continue;
     }
@@ -101,7 +105,7 @@ function parseMarkdownRequirements(text: string): ParsedRequirement[] {
   if (requirements.length === 0) {
     throw new PluginError(
       'REQUIREMENT_MARKDOWN_EMPTY',
-      'No requirements found in Markdown. Use headings such as "## REQ-001 登录".',
+      'No requirements found. Use headings such as "## REQ-001 登录" or plain lines such as "REQ-001 登录".',
     );
   }
   return requirements;
@@ -110,7 +114,7 @@ function parseMarkdownRequirements(text: string): ParsedRequirement[] {
 export function parseRequirementsContent(content: string, fileName: string): ParsedRequirement[] {
   const extension = path.extname(fileName).toLowerCase();
   if (extension === '.md' || extension === '.markdown' || extension === '.txt') {
-    return parseMarkdownRequirements(content);
+    return parseTextRequirements(content);
   }
 
   let raw: unknown;
@@ -137,9 +141,34 @@ export class RequirementService {
 
   async importFile(filePath: string): Promise<ImportRequirementsResult> {
     const resolvedPath = resolveRequirementPath(filePath, this.requirementsDir);
+    const extension = path.extname(resolvedPath).toLowerCase();
+    if (extension === '.doc') {
+      throw new PluginError(
+        'REQUIREMENT_FORMAT_UNSUPPORTED',
+        'Legacy .doc files are not supported. Convert to .docx, PDF, Markdown or YAML first.',
+      );
+    }
+
     let content: string;
     try {
-      content = await readFile(resolvedPath, 'utf8');
+      if (extension === '.docx') {
+        const buffer = await readFile(resolvedPath);
+        const mammoth = await import('mammoth');
+        const result = await mammoth.extractRawText({ buffer });
+        content = result.value;
+      } else if (extension === '.pdf') {
+        const buffer = await readFile(resolvedPath);
+        const { PDFParse } = await import('pdf-parse');
+        const parser = new PDFParse({ data: buffer });
+        try {
+          const result = await parser.getText();
+          content = result.text;
+        } finally {
+          await parser.destroy();
+        }
+      } else {
+        content = await readFile(resolvedPath, 'utf8');
+      }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       throw new PluginError(
@@ -149,7 +178,9 @@ export class RequirementService {
       );
     }
 
-    const parsed = parseRequirementsContent(content, resolvedPath);
+    const parsed = extension === '.docx' || extension === '.pdf'
+      ? parseTextRequirements(content)
+      : parseRequirementsContent(content, resolvedPath);
     const seen = new Set<string>();
     const store = await this.runApi.getStore();
     const records: RequirementRecord[] = [];
