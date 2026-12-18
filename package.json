@@ -1,0 +1,50 @@
+{
+  "name": "dsh-plugin-ai-phone-qa",
+  "version": "0.1.0",
+  "description": "AI real-device testing plugin for DeepSeek Harness: Android ADB control, evidence capture, and test automation foundations.",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "docs",
+    "templates",
+    "scripts/bootstrap-adb.mjs",
+    "scripts/pair-device.mjs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.5 <0.3.0",
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev": "tsx scripts/smoke.ts",
+    "bootstrap:adb": "node scripts/bootstrap-adb.mjs",
+    "pair:device": "node scripts/pair-device.mjs",
+    "prepare": "pnpm build"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.0.5",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5",
+    "@deepseek-ai/schemastery": "~3.18.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.0.5",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5",
+    "@deepseek-ai/schemastery": "3.18.5",
+    "@types/node": "20.19.43",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}

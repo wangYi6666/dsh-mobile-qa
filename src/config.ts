@@ -1,0 +1,84 @@
+import { existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Schema from '@deepseek-ai/schemastery';
+
+export interface Config {
+  /** Path to the adb executable. Leave empty to use bundled/PATH/SDK detection. */
+  adbPath: string;
+  /** Serial (for example "192.168.1.10:5555") used when a tool call omits serial. */
+  defaultDevice: string;
+  /** Directory for screenshots, UI dumps, logs and plugin temporary files. */
+  dataDir: string;
+  /** Timeout applied to each adb command. */
+  commandTimeoutMs: number;
+  /** Enable Unicode text input through ADBKeyboard when it is the active IME. */
+  allowUnicodeViaAdbKeyboard: boolean;
+  /** Package name of the ADBKeyboard-compatible IME. */
+  adbKeyboardPackage: string;
+}
+
+export const Config: Schema<Config> = Schema.object({
+  adbPath: Schema.string().default(''),
+  defaultDevice: Schema.string().default(''),
+  dataDir: Schema.string().default(''),
+  commandTimeoutMs: Schema.number().default(20000),
+  allowUnicodeViaAdbKeyboard: Schema.boolean().default(false),
+  adbKeyboardPackage: Schema.string().default('com.android.adbkeyboard'),
+});
+
+export interface ResolvedPhoneConfig {
+  adbPath: string;
+  defaultDevice: string;
+  dataDir: string;
+  commandTimeoutMs: number;
+  allowUnicodeViaAdbKeyboard: boolean;
+  adbKeyboardPackage: string;
+}
+
+export function resolveDataDir(config: Partial<Config> = {}): string {
+  const configured = config.dataDir?.trim();
+  return configured ? path.resolve(configured) : path.join(os.homedir(), '.ai-phone-qa');
+}
+
+function adbBinaryName(): string {
+  return process.platform === 'win32' ? 'adb.exe' : 'adb';
+}
+
+function commandLooksLikePath(value: string): boolean {
+  return path.isAbsolute(value) || value.includes('/') || value.includes('\\');
+}
+
+export function resolveAdbPath(config: Partial<Config> = {}, dataDir = resolveDataDir(config)): string {
+  const configured = config.adbPath?.trim();
+  if (configured) {
+    return commandLooksLikePath(configured) ? path.resolve(configured) : configured;
+  }
+
+  const candidates = [
+    path.join(dataDir, 'tools', 'platform-tools', adbBinaryName()),
+    path.join(dataDir, 'platform-tools', adbBinaryName()),
+    path.join(process.env.ANDROID_HOME ?? '', 'platform-tools', adbBinaryName()),
+    path.join(process.env.ANDROID_SDK_ROOT ?? '', 'platform-tools', adbBinaryName()),
+  ];
+
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+
+  return adbBinaryName();
+}
+
+export function resolveConfig(config: Partial<Config> = {}): ResolvedPhoneConfig {
+  const dataDir = resolveDataDir(config);
+  const timeout = config.commandTimeoutMs ?? 20000;
+
+  return {
+    adbPath: resolveAdbPath(config, dataDir),
+    defaultDevice: config.defaultDevice?.trim() ?? '',
+    dataDir,
+    commandTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 20000,
+    allowUnicodeViaAdbKeyboard: config.allowUnicodeViaAdbKeyboard ?? false,
+    adbKeyboardPackage: config.adbKeyboardPackage?.trim() || 'com.android.adbkeyboard',
+  };
+}
