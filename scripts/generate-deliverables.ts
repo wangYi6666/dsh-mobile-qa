@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AdbClient } from '../src/adb.js';
 import { resolveConfig } from '../src/config.js';
+import { DefectService } from '../src/defects.js';
 import { DeliverableService } from '../src/deliverables.js';
 import { RunService } from '../src/runner.js';
 
@@ -22,10 +23,15 @@ const config = resolveConfig({
 
 const adb = new AdbClient(config);
 const runService = new RunService(adb, config);
-const deliverables = new DeliverableService(runService, {
-  casesDir: config.casesDir,
-  deliverablesDir: config.deliverablesDir,
-});
+const defectService = new DefectService(runService);
+const deliverables = new DeliverableService(
+  runService,
+  {
+    casesDir: config.casesDir,
+    deliverablesDir: config.deliverablesDir,
+  },
+  defectService,
+);
 
 async function main() {
   const result = await deliverables.generate({

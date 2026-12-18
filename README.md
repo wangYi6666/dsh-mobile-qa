@@ -29,7 +29,8 @@ Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)
 - 前台同步运行、后台运行、运行状态查询、运行列表和取消请求。
 - 探索录制：调用 `phone_case_draft_start` 后，成功的手机操作和断言会自动追加到草稿，`phone_case_draft_finish` 可校验并生成 YAML 用例。
 - 录制草稿强制要求至少一个文本/应用断言，避免生成没有预期结果的用例。
-- 客户交付包：读取用例库和运行记录，生成 Word 测试计划/总结报告、Excel 测试用例/执行记录/缺陷候选/需求矩阵、YAML 自动化脚本、证据附件和 ZIP。
+- 客户交付包：读取用例库和运行记录，生成 Word 测试计划/总结报告、Excel 测试用例/执行记录/缺陷清单/需求矩阵、YAML 自动化脚本、证据附件和 ZIP。
+- 缺陷管理：手建缺陷、从失败运行生成缺陷、指纹去重、失败证据关联、严重等级、生命周期状态和交付包集成。
 
 已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取、logcat 采集，第一条 YAML 用例 `TC-CALC-001`（7×8=56）完整通过（9 步、约 17 秒）；录制探索生成的 `TC-REC-CALC-001` 也通过该用例文件重新执行成功（9 步）。
 
@@ -41,7 +42,7 @@ Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)
 - AI 自行设计并补充完整测试用例集（当前已将探索操作录制为 YAML）。
 - 页面关系图、操作缓存、选择器沉淀和受控自愈。
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
-- BUG 确认/去重/回归的完整生命周期管理（当前缺陷清单来自失败步骤的候选）。
+- BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
 - 性能采集、白盒覆盖率、iOS/Mac 节点、多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
@@ -205,7 +206,17 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 
 | 工具 | 用途 |
 |---|---|
-| `phone_generate_deliverables` | 根据测试用例和持久化运行生成测试计划、用例库、执行记录、缺陷候选、总结报告、需求矩阵、证据附件和 ZIP 交付包 |
+| `phone_generate_deliverables` | 根据测试用例和持久化运行生成测试计划、用例库、执行记录、缺陷清单、总结报告、需求矩阵、证据附件和 ZIP 交付包 |
+
+缺陷管理工具：
+
+| 工具 | 用途 |
+|---|---|
+| `phone_create_defect` | 手动创建缺陷，支持严重等级、状态、预期/实际、步骤和证据 |
+| `phone_create_defect_from_run` | 从失败运行的失败步骤生成缺陷，自动关联用例、预期、复现步骤和失败证据 |
+| `phone_list_defects` | 按状态、严重等级、用例过滤缺陷 |
+| `phone_get_defect` | 查询缺陷详情 |
+| `phone_update_defect` | 更新缺陷标题、等级、状态、结果、证据或分析 |
 
 ## 用例示例和运行
 
@@ -312,6 +323,49 @@ pnpm exec tsx scripts/record-case.ts
 - 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
 - 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
 
+## 缺陷生命周期管理
+
+缺陷记录存储在同一个 SQLite 数据库中，字段包括：
+
+- 缺陷编号（`BUG-0001` 递增）。
+- 标题、描述、严重等级（P0-P3）、状态。
+- 用例、运行、步骤、设备、预期结果、实际结果、复现步骤。
+- 证据路径、分析、来源（manual/run）、指纹、创建/更新时间。
+
+状态：
+
+```text
+candidate -> confirmed -> fixed -> verified -> closed
+        \-> rejected / duplicate
+```
+
+当前实现：
+
+- 手工创建缺陷。
+- 从失败运行和失败步骤自动生成缺陷。
+- 使用 fingerprint 防止同一缺陷重复创建，`allowDuplicate=true` 可强制创建。
+- 缺陷清单可过滤状态、严重等级和用例。
+- 可更新状态、严重等级、结果和分析。
+- 交付包会合并持久化缺陷与失败步骤候选；同一 Run + 步骤已有持久化缺陷时不再重复生成候选。
+
+尚未强制状态流转规则（例如 `verified` 只能由 `fixed` 进入），也尚未提供人工确认 UI；状态值会被校验为允许集合。
+
+调用示例：
+
+```text
+phone_create_defect({
+  title: "提交订单按钮无响应",
+  caseId: "TC-ORDER-001",
+  severity: "P1",
+  expected: "提交后出现支付确认页",
+  actual: "点击后页面无变化"
+})
+
+phone_create_defect_from_run({ runId: "run-..." })
+phone_update_defect({ defectId: "BUG-0001", status: "confirmed" })
+phone_list_defects({ status: "confirmed", limit: 50 })
+```
+
 ## 客户交付包自动生成
 
 调用：
@@ -348,7 +402,7 @@ phone_generate_deliverables({
 
 边界说明：
 
-- 当前缺陷清单由失败运行中的失败步骤自动生成，状态为“待确认”，需要人工复现和定级。
+- 缺陷清单优先使用数据库中的持久化缺陷（包含人工创建、从失败步骤创建和状态更新）；对于尚未持久化的失败步骤，会补充状态为“待确认”的自动候选。交付前仍需人工审核和定级。
 - 需求追踪矩阵基于用例的 `requirementIds` 字段；未填写该字段的用例会显示为“未关联需求”。
 - 测试用例和总结报告是自动生成的交付草稿，仍需测试负责人审核。
 - 当前不包含性能测试报告、白盒覆盖率报告和 iOS 结果。
@@ -382,6 +436,7 @@ pnpm exec tsx scripts/probe-settings.ts    # 查看设置页 UI 元素
 pnpm exec tsx scripts/run-case.ts          # 执行 cases/calculator-7x8.yaml 并写入 SQLite
 pnpm exec tsx scripts/record-case.ts       # 真实探索录制并生成 YAML 用例
 pnpm exec tsx scripts/generate-deliverables.ts  # 根据用例与运行记录生成客户交付包
+pnpm exec tsx scripts/defect-demo.ts       # 创建并确认一个缺陷生命周期演示记录
 ```
 
 这些脚本默认使用 `.tools/platform-tools/adb`；通过环境变量 `ADB_PATH`、`DEVICE`、`ADB_TIMEOUT_MS` 可以覆盖。
@@ -400,4 +455,5 @@ pnpm exec tsx scripts/generate-deliverables.ts  # 根据用例与运行记录生
 - `v0.1.0`：Phase 1 核心实现，Android ADB 工具层、证据目录、配置、自动化测试和真机验证。
 - `v0.2.0`：Phase 2 首版，YAML 用例模型与校验、SQLite 运行持久化、顺序执行引擎、重试、断言、失败取证、后台运行和运行查询工具。
 - `v0.2.1`：新增探索草稿录制、自动追加成功操作和断言、生成并保存 YAML 用例，以及独立断言/等待工具。
-- `v0.3.0`：新增客户交付包生成：测试计划/总结 Word、测试用例/执行记录/缺陷候选/需求矩阵 Excel、YAML 自动化脚本、证据附件和 ZIP 打包。
+- `v0.3.0`：新增客户交付包生成：测试计划/总结 Word、测试用例/执行记录/缺陷清单/需求矩阵 Excel、YAML 自动化脚本、证据附件和 ZIP 打包。
+- `v0.3.1`：新增缺陷存储与生命周期工具、指纹去重、从失败运行生成缺陷，并将持久化缺陷集成到交付包。

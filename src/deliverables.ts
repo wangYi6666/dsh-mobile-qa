@@ -3,12 +3,22 @@ import { Document, HeadingLevel, Packer, Paragraph } from 'docx';
 import ExcelJS from 'exceljs';
 import { access, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { parseCaseYaml, type TestCase } from './cases.js';
-import type { EvidenceRecord, RunDetails, RunRecord } from './store.js';
+import {
+  caseExpectedResults,
+  formatCaseStep as formatStep,
+  formatCaseSteps as formatSteps,
+  parseCaseYaml,
+  type TestCase,
+} from './cases.js';
+import type { DefectRecord, EvidenceRecord, RunDetails, RunRecord } from './store.js';
 
 export interface DeliverableRunApi {
   listRuns(limit?: number): Promise<RunRecord[]>;
   getRun(runId: string): Promise<RunDetails | null>;
+}
+
+export interface DeliverableDefectApi {
+  list(filter?: { limit?: number }): Promise<DefectRecord[]>;
 }
 
 export interface DeliverableConfig {
@@ -101,43 +111,8 @@ function latestRunForCase(caseId: string, runs: RunDetails[]): RunDetails | unde
     .sort((left, right) => right.startedAt.localeCompare(left.startedAt))[0];
 }
 
-function formatStep(step: TestCase['steps'][number]): string {
-  switch (step.action) {
-    case 'startApp':
-      return `启动应用 ${step.packageName}${step.activity ? ` (${step.activity})` : ''}`;
-    case 'tap':
-      return `点击坐标 (${step.x}, ${step.y})`;
-    case 'tapText':
-      return `点击文本/描述「${step.text}」${step.exact ? '（精确匹配）' : ''}${step.index !== undefined ? `，索引 ${step.index}` : ''}`;
-    case 'swipe':
-      return `从 (${step.x1}, ${step.y1}) 滑动到 (${step.x2}, ${step.y2})`;
-    case 'inputText':
-      return `输入文本「${step.text}」`;
-    case 'keyEvent':
-      return `发送按键 ${step.key}`;
-    case 'assertText':
-      return `断言文本${step.exact ? '精确等于' : '包含'}「${step.text}」`;
-    case 'assertApp':
-      return `断言前台应用为 ${step.packageName}`;
-    case 'sleep':
-      return `等待 ${step.ms} ms`;
-    case 'screenshot':
-      return '截图并保存证据';
-  }
-}
-
-function formatSteps(steps: TestCase['steps']): string {
-  return steps.map((step, index) => `${index + 1}. ${formatStep(step)}`).join('\n');
-}
-
 function expectedResults(testCase: TestCase | undefined): string {
-  if (!testCase) return '';
-  const assertions = testCase.steps.filter(
-    (step): step is Extract<TestCase['steps'][number], { action: 'assertText' | 'assertApp' }> =>
-      step.action === 'assertText' || step.action === 'assertApp',
-  );
-  if (assertions.length === 0) return '无显式断言';
-  return assertions.map((step, index) => `${index + 1}. ${formatStep(step)}`).join('\n');
+  return testCase ? caseExpectedResults(testCase) : '';
 }
 
 function formatEvidence(evidence: EvidenceRecord[]): string {
@@ -371,6 +346,7 @@ export class DeliverableService {
   constructor(
     private readonly runApi: DeliverableRunApi,
     private readonly config: DeliverableConfig,
+    private readonly defectApi?: DeliverableDefectApi,
   ) {}
 
   private async loadCases(
@@ -423,9 +399,13 @@ export class DeliverableService {
     return runs;
   }
 
-  private buildDefectCandidates(runs: RunDetails[], cases: TestCase[]): DefectCandidate[] {
+  private buildDefectCandidates(
+    runs: RunDetails[],
+    cases: TestCase[],
+    persisted: DefectRecord[] = [],
+  ): DefectCandidate[] {
     const caseMap = new Map(cases.map((testCase) => [testCase.id, testCase]));
-    const defects: DefectCandidate[] = [];
+    const derived: DefectCandidate[] = [];
     let sequence = 1;
 
     for (const run of runs) {
@@ -443,7 +423,7 @@ export class DeliverableService {
             .filter((entry) => entry.stepIndex === step.stepIndex || entry.kind.startsWith('failure-'))
             .map((entry) => entry.path),
         ];
-        defects.push({
+        derived.push({
           id: `BUG-CAND-${String(sequence).padStart(3, '0')}`,
           title,
           severity: testCase?.priority ?? run.metadata?.priority?.toString() ?? 'P2',
@@ -462,7 +442,33 @@ export class DeliverableService {
         sequence += 1;
       }
     }
-    return defects;
+
+    const stored: DefectCandidate[] = persisted.map((defect) => ({
+      id: defect.id,
+      title: defect.title,
+      severity: defect.severity,
+      status: defect.status,
+      caseId: defect.caseId ?? '',
+      caseName: defect.caseName ?? '',
+      runId: defect.runId ?? '',
+      stepIndex: defect.stepIndex ?? -1,
+      serial: defect.serial ?? '',
+      expected: defect.expected ?? '',
+      actual: defect.actual ?? '',
+      steps: defect.steps ?? '',
+      evidence: defect.evidence.join('\n'),
+      analysis: defect.analysis ?? '',
+    }));
+
+    const storedRunSteps = new Set(
+      stored
+        .filter((defect) => defect.runId && defect.stepIndex >= 0)
+        .map((defect) => `${defect.runId}:${defect.stepIndex}`),
+    );
+    const remainingDerived = derived.filter(
+      (defect) => !storedRunSteps.has(`${defect.runId}:${defect.stepIndex}`),
+    );
+    return [...stored, ...remainingDerived];
   }
 
   private async writeCaseWorkbook(
@@ -615,9 +621,9 @@ export class DeliverableService {
     workbook.created = new Date();
     addSheet(
       workbook,
-      '缺陷候选',
+      '缺陷清单',
       [
-        { header: '候选编号', key: 'id', width: 16 },
+        { header: '缺陷编号', key: 'id', width: 16 },
         { header: '缺陷标题', key: 'title', width: 40 },
         { header: '严重等级', key: 'severity', width: 10 },
         { header: '状态', key: 'status', width: 10 },
@@ -734,7 +740,8 @@ export class DeliverableService {
     const generatedAt = new Date().toISOString();
     const { cases, files: caseFiles, fileByCaseId } = await this.loadCases(warnings);
     const runs = await this.loadRuns(input, warnings);
-    const defects = this.buildDefectCandidates(runs, cases);
+    const persistedDefects = this.defectApi ? await this.defectApi.list({ limit: 500 }) : [];
+    const defects = this.buildDefectCandidates(runs, cases, persistedDefects);
 
     const baseName = sanitizeFilePart(input.outputName?.trim() || `${projectName}_AI真机测试交付包_${version}`);
     let packageDir = path.join(this.config.deliverablesDir, baseName);

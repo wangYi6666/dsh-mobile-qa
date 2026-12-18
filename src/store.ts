@@ -91,6 +91,70 @@ export interface FinishRunInput {
   error?: ToolError;
 }
 
+export type DefectStatus = 'candidate' | 'confirmed' | 'fixed' | 'verified' | 'closed' | 'rejected' | 'duplicate';
+export type DefectSeverity = 'P0' | 'P1' | 'P2' | 'P3';
+
+export interface DefectRecord {
+  id: string;
+  title: string;
+  description?: string;
+  severity: DefectSeverity;
+  status: DefectStatus;
+  caseId?: string;
+  caseName?: string;
+  runId?: string;
+  stepIndex?: number;
+  serial?: string;
+  expected?: string;
+  actual?: string;
+  steps?: string;
+  evidence: string[];
+  analysis?: string;
+  source?: string;
+  fingerprint: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateDefectInput {
+  title: string;
+  description?: string;
+  severity: DefectSeverity;
+  status: DefectStatus;
+  caseId?: string;
+  caseName?: string;
+  runId?: string;
+  stepIndex?: number;
+  serial?: string;
+  expected?: string;
+  actual?: string;
+  steps?: string;
+  evidence?: string[];
+  analysis?: string;
+  source?: string;
+  fingerprint: string;
+}
+
+export interface DefectFilter {
+  status?: DefectStatus;
+  severity?: DefectSeverity;
+  caseId?: string;
+  limit?: number;
+}
+
+export interface UpdateDefectInput {
+  id: string;
+  title?: string;
+  description?: string;
+  severity?: DefectSeverity;
+  status?: DefectStatus;
+  expected?: string;
+  actual?: string;
+  steps?: string;
+  evidence?: string[];
+  analysis?: string;
+}
+
 type Row = Record<string, SqlValue>;
 
 function parseJsonValue<T>(value: unknown, fallback: T): T {
@@ -161,6 +225,30 @@ function rowToStep(row: Row, evidenceRows: EvidenceRecord[]): StepResultRecord {
   };
 }
 
+function rowToDefect(row: Row): DefectRecord {
+  return {
+    id: requiredString(row.id),
+    title: requiredString(row.title),
+    ...(optionalString(row.description) ? { description: optionalString(row.description) } : {}),
+    severity: requiredString(row.severity) as DefectSeverity,
+    status: requiredString(row.status) as DefectStatus,
+    ...(optionalString(row.case_id) ? { caseId: optionalString(row.case_id) } : {}),
+    ...(optionalString(row.case_name) ? { caseName: optionalString(row.case_name) } : {}),
+    ...(optionalString(row.run_id) ? { runId: optionalString(row.run_id) } : {}),
+    ...(row.step_index !== null && row.step_index !== undefined ? { stepIndex: requiredNumber(row.step_index) } : {}),
+    ...(optionalString(row.serial) ? { serial: optionalString(row.serial) } : {}),
+    ...(optionalString(row.expected) ? { expected: optionalString(row.expected) } : {}),
+    ...(optionalString(row.actual) ? { actual: optionalString(row.actual) } : {}),
+    ...(optionalString(row.steps) ? { steps: optionalString(row.steps) } : {}),
+    evidence: parseJsonValue<string[]>(row.evidence_json, []),
+    ...(optionalString(row.analysis) ? { analysis: optionalString(row.analysis) } : {}),
+    ...(optionalString(row.source) ? { source: optionalString(row.source) } : {}),
+    fingerprint: requiredString(row.fingerprint),
+    createdAt: requiredString(row.created_at),
+    updatedAt: requiredString(row.updated_at),
+  };
+}
+
 function rowToEvidence(row: Row): EvidenceRecord {
   const metadata = parseJsonValue<Record<string, unknown> | undefined>(row.metadata_json, undefined);
   const stepIndexValue = row.step_index;
@@ -220,6 +308,30 @@ CREATE TABLE IF NOT EXISTS evidence (
   metadata_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_evidence_run ON evidence(run_id);
+
+CREATE TABLE IF NOT EXISTS defects (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT,
+  severity TEXT NOT NULL,
+  status TEXT NOT NULL,
+  case_id TEXT,
+  case_name TEXT,
+  run_id TEXT,
+  step_index INTEGER,
+  serial TEXT,
+  expected TEXT,
+  actual TEXT,
+  steps TEXT,
+  evidence_json TEXT,
+  analysis TEXT,
+  source TEXT,
+  fingerprint TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_defects_status ON defects(status);
+CREATE INDEX IF NOT EXISTS idx_defects_fingerprint ON defects(fingerprint);
 `;
 
 export class RunStore {
@@ -449,6 +561,137 @@ export class RunStore {
     const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit)));
     const rows = this.queryAll<Row>('SELECT * FROM runs ORDER BY started_at DESC LIMIT ?', [safeLimit]);
     return rows.map(rowToRun);
+  }
+
+  private nextDefectId(): string {
+    const rows = this.queryAll<Row>('SELECT id FROM defects');
+    let highest = 0;
+    for (const row of rows) {
+      const match = /^BUG-(\d+)$/.exec(requiredString(row.id));
+      if (match?.[1]) highest = Math.max(highest, Number(match[1]));
+    }
+    return `BUG-${String(highest + 1).padStart(4, '0')}`;
+  }
+
+  async createDefect(input: CreateDefectInput): Promise<DefectRecord> {
+    const id = this.nextDefectId();
+    const now = new Date().toISOString();
+    this.run(
+      `INSERT INTO defects
+       (id, title, description, severity, status, case_id, case_name, run_id, step_index, serial, expected, actual, steps, evidence_json, analysis, source, fingerprint, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.title,
+        input.description ?? null,
+        input.severity,
+        input.status,
+        input.caseId ?? null,
+        input.caseName ?? null,
+        input.runId ?? null,
+        input.stepIndex ?? null,
+        input.serial ?? null,
+        input.expected ?? null,
+        input.actual ?? null,
+        input.steps ?? null,
+        JSON.stringify(input.evidence ?? []),
+        input.analysis ?? null,
+        input.source ?? null,
+        input.fingerprint,
+        now,
+        now,
+      ],
+    );
+    await this.persist();
+    const created = await this.getDefect(id);
+    if (!created) throw new PluginError('DEFECT_WRITE_FAILED', 'Defect record was not persisted.');
+    return created;
+  }
+
+  async getDefect(defectId: string): Promise<DefectRecord | null> {
+    const row = this.queryOne<Row>('SELECT * FROM defects WHERE id = ?', [defectId]);
+    return row ? rowToDefect(row) : null;
+  }
+
+  async findDefectByFingerprint(fingerprint: string): Promise<DefectRecord | null> {
+    const row = this.queryOne<Row>('SELECT * FROM defects WHERE fingerprint = ? ORDER BY created_at ASC LIMIT 1', [fingerprint]);
+    return row ? rowToDefect(row) : null;
+  }
+
+  async listDefects(filter: DefectFilter = {}): Promise<DefectRecord[]> {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    if (filter.status) {
+      where.push('status = ?');
+      params.push(filter.status);
+    }
+    if (filter.severity) {
+      where.push('severity = ?');
+      params.push(filter.severity);
+    }
+    if (filter.caseId) {
+      where.push('case_id = ?');
+      params.push(filter.caseId);
+    }
+    const limit = Math.max(1, Math.min(500, Math.trunc(filter.limit ?? 100)));
+    params.push(limit);
+    const rows = this.queryAll<Row>(
+      `SELECT * FROM defects ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToDefect);
+  }
+
+  async updateDefect(input: UpdateDefectInput): Promise<DefectRecord> {
+    const sets: string[] = [];
+    const params: SqlValue[] = [];
+    if (input.title !== undefined) {
+      sets.push('title = ?');
+      params.push(input.title);
+    }
+    if (input.description !== undefined) {
+      sets.push('description = ?');
+      params.push(input.description);
+    }
+    if (input.severity !== undefined) {
+      sets.push('severity = ?');
+      params.push(input.severity);
+    }
+    if (input.status !== undefined) {
+      sets.push('status = ?');
+      params.push(input.status);
+    }
+    if (input.expected !== undefined) {
+      sets.push('expected = ?');
+      params.push(input.expected);
+    }
+    if (input.actual !== undefined) {
+      sets.push('actual = ?');
+      params.push(input.actual);
+    }
+    if (input.steps !== undefined) {
+      sets.push('steps = ?');
+      params.push(input.steps);
+    }
+    if (input.evidence !== undefined) {
+      sets.push('evidence_json = ?');
+      params.push(JSON.stringify(input.evidence));
+    }
+    if (input.analysis !== undefined) {
+      sets.push('analysis = ?');
+      params.push(input.analysis);
+    }
+    if (sets.length === 0) {
+      throw new PluginError('DEFECT_NO_CHANGES', 'No defect fields were provided to update.');
+    }
+    sets.push('updated_at = ?');
+    params.push(new Date().toISOString());
+    params.push(input.id);
+    this.run(`UPDATE defects SET ${sets.join(', ')} WHERE id = ?`, params);
+    await this.persist();
+    const updated = await this.getDefect(input.id);
+    if (!updated) throw new PluginError('DEFECT_NOT_FOUND', `Defect ${input.id} was not found.`);
+    return updated;
   }
 }
 

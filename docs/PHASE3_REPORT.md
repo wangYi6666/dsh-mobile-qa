@@ -1,7 +1,7 @@
 # Phase 3 进展报告：客户交付包自动生成
 
 日期：2026-12-18  
-版本：`dsh-plugin-ai-phone-qa@0.3.0`
+版本：`dsh-plugin-ai-phone-qa@0.3.1`
 
 ## 完成范围
 
@@ -18,6 +18,8 @@ Phase 3 首版实现了一个可重复执行的客户交付包生成器：
 - 复制 YAML 自动化用例。
 - 复制运行证据附件。
 - 生成 README、manifest 和 ZIP 包。
+- 新增缺陷存储、缺陷创建/查询/更新工具和从失败运行生成缺陷。
+- 交付包合并持久化缺陷，避免与失败步骤候选重复。
 
 ## 新增代码
 
@@ -36,7 +38,15 @@ Phase 3 首版实现了一个可重复执行的客户交付包生成器：
 
 - `phone_generate_deliverables`
 
-插件工具总数达到 **30 个**。
+缺陷管理工具：
+
+- `phone_create_defect`
+- `phone_create_defect_from_run`
+- `phone_list_defects`
+- `phone_get_defect`
+- `phone_update_defect`
+
+插件工具总数达到 **35 个**。
 
 参数：
 
@@ -86,15 +96,49 @@ Phase 3 首版实现了一个可重复执行的客户交付包生成器：
 - `运行汇总`：Run 状态、设备、步骤统计、错误。
 - `步骤明细`：每一步动作、状态、耗时、消息、预期结果和证据路径。
 
-### 缺陷候选 Excel
+### 缺陷清单 Excel
 
-从失败的 Run 和失败步骤生成：
+交付包中的 `04_缺陷清单.xlsx` 同时支持两类记录：
 
-- 候选编号 `BUG-CAND-001` 等。
-- 严重等级按用例优先级降级映射为 P0/P1/P2/P3。
-- 状态固定为“待确认”。
-- 包含用例、Run、设备、预期、实际、复现步骤、证据和初步分析。
-- 当前不是人工确认后的缺陷生命周期管理，必须人工复现和定级。
+- 数据库中的持久化缺陷（`BUG-0001` 等），包括人工创建、从失败运行创建、状态更新后的记录。
+- 尚未持久化的失败步骤自动候选（`BUG-CAND-001` 等），状态为“待确认”。
+
+如果某个失败 Run + 步骤已有持久化缺陷，则不再生成重复候选。
+
+缺陷字段包括用例、Run、设备、预期、实际、复现步骤、证据和初步分析；持久化缺陷的严重等级和状态由缺陷管理工具维护。
+
+### 缺陷生命周期
+
+新增 SQLite `defects` 表和相关工具：
+
+- `phone_create_defect`
+- `phone_create_defect_from_run`
+- `phone_list_defects`
+- `phone_get_defect`
+- `phone_update_defect`
+
+状态集合：
+
+```text
+candidate
+confirmed
+fixed
+verified
+closed
+rejected
+duplicate
+```
+
+当前支持：
+
+- 手动创建缺陷。
+- 从失败运行/失败步骤创建缺陷，自动读取用例预期结果和复现步骤。
+- 使用 fingerprint 去重；可显式 `allowDuplicate=true`。
+- 按状态、严重等级、用例过滤。
+- 更新标题、描述、等级、状态、预期/实际、步骤、证据和分析。
+- 持久化缺陷与交付包集成。
+
+尚未实现强制状态转换规则、人工审核 UI 和修复后自动回归关联。
 
 ### 需求追踪矩阵
 
@@ -115,19 +159,19 @@ Phase 3 首版实现了一个可重复执行的客户交付包生成器：
 使用当前真实运行记录生成：
 
 ```text
-D:\ai-phone-qa\data\deliverables\calculator-smoke-delivery\
-D:\ai-phone-qa\data\deliverables\calculator-smoke-delivery.zip
+D:\ai-phone-qa\data\deliverables\calculator-smoke-delivery_2026-12-18T12-54-48-753Z\
+D:\ai-phone-qa\data\deliverables\calculator-smoke-delivery_2026-12-18T12-54-48-753Z.zip
 ```
 
 结果：
 
 - 用例数：2
 - 运行数：2
-- 缺陷候选：0
+- 缺陷数：1（`BUG-0001`，人工创建并更新为 `confirmed`，不是真实产品缺陷）
 - 警告：0
 - 测试用例工作簿：`测试用例` 2 条数据 + 表头
 - 执行记录工作簿：`运行汇总` 2 条数据，`步骤明细` 18 条数据
-- 缺陷工作簿：表头 + 无候选
+- 缺陷工作簿：表头 + 1 条已确认缺陷，已确认 XLSX 中状态为 `confirmed`、严重等级为 `P3`
 - 需求追踪矩阵：2 条需求汇总（`DEMO-CALC-001` 与“未关联需求”）
 - Word 文档均包含项目名称和用例统计内容
 - ZIP 包含 30 个条目
@@ -136,8 +180,8 @@ D:\ai-phone-qa\data\deliverables\calculator-smoke-delivery.zip
 ## 自动化测试
 
 ```text
-Test Files  9 passed (9)
-Tests       36 passed (36)
+Test Files  10 passed (10)
+Tests       38 passed (38)
 ```
 
 新增测试验证：
@@ -147,10 +191,12 @@ Tests       36 passed (36)
 - 失败步骤生成缺陷候选。
 - 证据文件复制。
 - manifest 内容和 ZIP 生成。
+- 缺陷创建、指纹去重、从失败运行生成缺陷、过滤和状态更新。
+- 持久化缺陷集成到交付包并避免重复候选。
 
 ## 尚未完成
 
-- BUG 生命周期的审核、去重、状态流转、回归关联。
+- 缺陷状态转换规则和人工审核 UI、修复后自动回归关联。
 - 需求文档自动解析和需求追踪。
 - 客户模板替换（当前使用内置模板）。
 - 性能报告、白盒覆盖率报告。
@@ -160,8 +206,7 @@ Tests       36 passed (36)
 
 ## 下一步
 
-1. 实现缺陷存储和人工确认/状态流转工具。
-2. 支持客户模板导入和自定义字段映射。
-3. 接入需求文档解析与需求追踪。
-4. 实现插件客户端页面。
-5. 进入性能、白盒和 iOS 阶段。
+1. 支持客户模板导入和自定义字段映射。
+2. 接入需求文档解析与需求追踪。
+3. 实现插件客户端页面。
+4. 进入性能、白盒和 iOS 阶段。

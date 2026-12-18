@@ -192,6 +192,44 @@ export function resolveCaseVariables(testCase: TestCase): TestCase {
   };
 }
 
+export function formatCaseStep(step: CaseStep): string {
+  switch (step.action) {
+    case 'startApp':
+      return `启动应用 ${step.packageName}${step.activity ? ` (${step.activity})` : ''}`;
+    case 'tap':
+      return `点击坐标 (${step.x}, ${step.y})`;
+    case 'tapText':
+      return `点击文本/描述「${step.text}」${step.exact ? '（精确匹配）' : ''}${step.index !== undefined ? `，索引 ${step.index}` : ''}`;
+    case 'swipe':
+      return `从 (${step.x1}, ${step.y1}) 滑动到 (${step.x2}, ${step.y2})`;
+    case 'inputText':
+      return `输入文本「${step.text}」`;
+    case 'keyEvent':
+      return `发送按键 ${step.key}`;
+    case 'assertText':
+      return `断言文本${step.exact ? '精确等于' : '包含'}「${step.text}」`;
+    case 'assertApp':
+      return `断言前台应用为 ${step.packageName}`;
+    case 'sleep':
+      return `等待 ${step.ms} ms`;
+    case 'screenshot':
+      return '截图并保存证据';
+  }
+}
+
+export function formatCaseSteps(steps: CaseStep[]): string {
+  return steps.map((step, index) => `${index + 1}. ${formatCaseStep(step)}`).join('\n');
+}
+
+export function caseExpectedResults(testCase: TestCase): string {
+  const assertions = testCase.steps.filter(
+    (step): step is Extract<CaseStep, { action: 'assertText' | 'assertApp' }> =>
+      step.action === 'assertText' || step.action === 'assertApp',
+  );
+  if (assertions.length === 0) return '无显式断言';
+  return assertions.map((step, index) => `${index + 1}. ${formatCaseStep(step)}`).join('\n');
+}
+
 export function caseSummary(testCase: TestCase) {
   return {
     id: testCase.id,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
+import { DefectService } from '../src/defects.js';
 import { DeliverableService } from '../src/deliverables.js';
 import { RunStore } from '../src/store.js';
 
@@ -114,13 +115,17 @@ describe('DeliverableService', () => {
     const { passedRun, failedRun, evidenceFile } = await createStoreWithRuns(baseDir);
     const store = await RunStore.open(path.join(baseDir, 'runs.sqlite'));
 
-    const service = new DeliverableService(
-      {
-        listRuns: (limit) => store.listRuns(limit),
-        getRun: (runId) => store.getRun(runId),
-      },
-      { casesDir, deliverablesDir },
-    );
+    const runApi = {
+      listRuns: (limit?: number) => store.listRuns(limit),
+      getRun: (runId: string) => store.getRun(runId),
+    };
+    const defectService = new DefectService({
+      getStore: async () => store,
+      getRun: runApi.getRun,
+    });
+    const createdDefect = await defectService.createFromRun({ runId: failedRun.id });
+    expect(createdDefect.defect.id).toBe('BUG-0001');
+    const service = new DeliverableService(runApi, { casesDir, deliverablesDir }, defectService);
 
     const result = await service.generate({
       projectName: '示例项目',
@@ -174,8 +179,8 @@ describe('DeliverableService', () => {
 
     const defectWorkbook = new ExcelJS.Workbook();
     await defectWorkbook.xlsx.readFile(path.join(result.packageDir, '04_缺陷清单.xlsx'));
-    expect(defectWorkbook.getWorksheet('缺陷候选')?.rowCount).toBe(2);
-    expect(defectWorkbook.getWorksheet('缺陷候选')?.getRow(2).getCell(1).value).toBe('BUG-CAND-001');
+    expect(defectWorkbook.getWorksheet('缺陷清单')?.rowCount).toBe(2);
+    expect(defectWorkbook.getWorksheet('缺陷清单')?.getRow(2).getCell(1).value).toBe('BUG-0001');
 
     const requirementWorkbook = new ExcelJS.Workbook();
     await requirementWorkbook.xlsx.readFile(path.join(result.packageDir, '06_需求追踪矩阵.xlsx'));
