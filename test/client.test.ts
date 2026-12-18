@@ -20,6 +20,8 @@ describe('client settings section', () => {
     expect(entry?.id).toBe('dsh-plugin-ai-phone-qa');
     expect(source).toContain('/ai-phone-qa/summary');
     expect(source).toContain('device-action');
+    expect(source).toContain('task-action');
+    expect(source).toContain("button('断开'");
     const module = entry!.factory((id: string) => {
       if (id === 'react') {
         return {

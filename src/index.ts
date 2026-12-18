@@ -23,6 +23,7 @@ import { createWhiteboxTools } from './whitebox-tools.js';
 import { createRecorderTools } from './recorder-tools.js';
 import { createRunTools } from './run-tools.js';
 import { RunService } from './runner.js';
+import { TaskActionService } from './task-actions.js';
 import { createPhoneTools } from './tools.js';
 
 export const name = 'ai-phone-qa';
@@ -56,6 +57,7 @@ export { WhiteboxService } from './whitebox.js';
 export { createWhiteboxTools } from './whitebox-tools.js';
 export { DashboardService } from './dashboard.js';
 export { DeviceActionService } from './device-actions.js';
+export { TaskActionService } from './task-actions.js';
 
 interface DashboardWebServer {
   register(route: {
@@ -81,7 +83,7 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
     total += buffer.length;
     if (total > 32 * 1024) {
-      throw new PluginError('DEVICE_ACTION_BODY_TOO_LARGE', 'Device action body must be at most 32 KB.');
+      throw new PluginError('ACTION_BODY_TOO_LARGE', 'Action body must be at most 32 KB.');
     }
     chunks.push(buffer);
   }
@@ -89,8 +91,52 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
   } catch {
-    throw new PluginError('DEVICE_ACTION_INVALID_JSON', 'Device action body must be valid JSON.');
+    throw new PluginError('ACTION_INVALID_JSON', 'Action body must be valid JSON.');
   }
+}
+
+interface ActionRunner {
+  run(input: unknown): Promise<unknown>;
+}
+
+function postActionHandler(
+  service: ActionRunner,
+  failureCode: string,
+  contentTypeCode: string,
+): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
+  return async (request, response) => {
+    if (request.method !== 'POST') {
+      response.writeHead(405, { allow: 'POST', 'cache-control': 'no-store' });
+      response.end();
+      return;
+    }
+    const contentType = String(request.headers['content-type'] ?? '').toLowerCase();
+    if (!contentType.startsWith('application/json')) {
+      writeJson(response, 415, {
+        ok: false,
+        error: {
+          code: contentTypeCode,
+          message: 'Content-Type must be application/json.',
+        },
+      });
+      return;
+    }
+    try {
+      writeJson(response, 200, await service.run(await readJsonBody(request)));
+    } catch (error) {
+      if (error instanceof PluginError) {
+        writeJson(response, 400, { ok: false, error: toToolError(error) });
+      } else {
+        writeJson(response, 500, {
+          ok: false,
+          error: {
+            code: failureCode,
+            message: error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
+    }
+  };
 }
 
 interface DashboardContext {
@@ -104,6 +150,7 @@ function mountDashboardRoutes(
   context: DashboardContext,
   dashboard: DashboardService,
   deviceActions: DeviceActionService,
+  taskActions: TaskActionService,
   webServer: DashboardWebServer,
 ): void {
   const register = () => {
@@ -125,47 +172,21 @@ function mountDashboardRoutes(
         }
       },
     });
-    const disposeAction = webServer.register({
+    const disposeDeviceAction = webServer.register({
       kind: 'exact',
       path: '/ai-phone-qa/device-action',
       auth: 'required',
-      handler: async (request, response) => {
-        if (request.method !== 'POST') {
-          response.writeHead(405, { allow: 'POST', 'cache-control': 'no-store' });
-          response.end();
-          return;
-        }
-        const contentType = String(request.headers['content-type'] ?? '').toLowerCase();
-        if (!contentType.startsWith('application/json')) {
-          writeJson(response, 415, {
-            ok: false,
-            error: {
-              code: 'DEVICE_ACTION_CONTENT_TYPE',
-              message: 'Content-Type must be application/json.',
-            },
-          });
-          return;
-        }
-        try {
-          const body = await readJsonBody(request);
-          writeJson(response, 200, await deviceActions.run(body));
-        } catch (error) {
-          if (error instanceof PluginError) {
-            writeJson(response, 400, { ok: false, error: toToolError(error) });
-          } else {
-            writeJson(response, 500, {
-              ok: false,
-              error: {
-                code: 'DEVICE_ACTION_FAILED',
-                message: error instanceof Error ? error.message : String(error),
-              },
-            });
-          }
-        }
-      },
+      handler: postActionHandler(deviceActions, 'DEVICE_ACTION_FAILED', 'DEVICE_ACTION_CONTENT_TYPE'),
+    });
+    const disposeTaskAction = webServer.register({
+      kind: 'exact',
+      path: '/ai-phone-qa/task-action',
+      auth: 'required',
+      handler: postActionHandler(taskActions, 'TASK_ACTION_FAILED', 'TASK_ACTION_CONTENT_TYPE'),
     });
     return () => {
-      disposeAction();
+      disposeTaskAction();
+      disposeDeviceAction();
       disposeSummary();
     };
   };
@@ -176,20 +197,25 @@ function mountDashboardRoutes(
   }
 }
 
-function registerDashboardRoutes(ctx: Context, dashboard: DashboardService, deviceActions: DeviceActionService): void {
+function registerDashboardRoutes(
+  ctx: Context,
+  dashboard: DashboardService,
+  deviceActions: DeviceActionService,
+  taskActions: TaskActionService,
+): void {
   const context = ctx as unknown as DashboardContext;
   if (typeof context.inject === 'function') {
     context.inject(['webServer'], (child) => {
       const webServer = child.webServer
         ?? (typeof child.get === 'function' ? (child.get('webServer') as DashboardWebServer | undefined) : undefined);
-      if (webServer) mountDashboardRoutes(child, dashboard, deviceActions, webServer);
+      if (webServer) mountDashboardRoutes(child, dashboard, deviceActions, taskActions, webServer);
     });
     return;
   }
   const webServer = typeof context.get === 'function'
     ? (context.get('webServer') as DashboardWebServer | undefined)
     : undefined;
-  if (webServer) mountDashboardRoutes(context, dashboard, deviceActions, webServer);
+  if (webServer) mountDashboardRoutes(context, dashboard, deviceActions, taskActions, webServer);
 }
 
 export function apply(ctx: Context, config: Config) {
@@ -210,7 +236,8 @@ export function apply(ctx: Context, config: Config) {
     requirementsDir: resolvedConfig.requirementsDir,
   }, adb);
   const deviceActions = new DeviceActionService(adb);
-  registerDashboardRoutes(ctx, dashboard, deviceActions);
+  const taskActions = new TaskActionService(runService);
+  registerDashboardRoutes(ctx, dashboard, deviceActions, taskActions);
   const deliverables = new DeliverableService(
     runService,
     {

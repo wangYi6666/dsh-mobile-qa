@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const React = require('react');
     const inject = ['slots'];
-    const VERSION = '0.9.0';
+    const VERSION = '0.9.1';
 
     const colors = {
       text: 'var(--dsw-alias-label-primary, #1f2328)',
@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
         item('3. 生成客户交付包', '运行 phone_generate_deliverables 生成测试计划、用例、执行记录、缺陷清单、测试总结、需求追踪矩阵、自动化脚本；存在性能样本或覆盖率快照时还会附带对应报告。'),
         item('4. 缺陷与需求', 'phone_create_defect_from_run 可从失败运行生成缺陷；phone_import_requirements 支持 YAML/JSON/Markdown/文本/DOCX/PDF 需求文件。'),
         item('5. 无线调试配对', '在手机开发者选项中打开无线调试，选择“使用配对码配对”。在任务中心输入配对地址和 6 位配对码并点击配对；配对成功后输入无线调试连接端口并点击连接。配对码只在本机浏览器与 Host 之间提交，不进入聊天记录。'),
-        item('6. 配置与限制', '插件配置提供 adbPath、dataDir、casesDir、deliverablesDir、requirementsDir、commandTimeoutMs 等字段。任务中心读取 SQLite、本地目录和 ADB 设备列表；当前支持配对和连接按钮。断开、启动/停止任务和实时日志流尚未实现。'),
+        item('6. 配置与限制', '插件配置提供 adbPath、dataDir、casesDir、deliverablesDir、requirementsDir、commandTimeoutMs 等字段。任务中心读取 SQLite、本地目录和 ADB 设备列表；当前支持配对、连接、断开设备和取消运行。启动任务和实时日志流尚未实现。'),
         React.createElement('div', { style: { color: colors.muted, fontSize: '12px', lineHeight: 1.6 } },
           '运行日志、用例、SQLite 数据和交付包位于 dataDir 下。插件不会自动越权操作未授权设备。'),
       );
@@ -45,11 +45,45 @@ window.__ModuleLoader__.load({
       return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
     }
 
+    function postJson(path, payload) {
+      const endpoint = new URL(path, document.baseURI).toString();
+      return fetch(endpoint, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).then(async (response) => {
+        const data = await response.json();
+        if (!response.ok || !data.ok) {
+          throw new Error(data && data.error && data.error.message ? data.error.message : `HTTP ${response.status}`);
+        }
+        return data;
+      });
+    }
+
     function TaskCenter() {
       const [data, setData] = React.useState(null);
       const [error, setError] = React.useState('');
       const [loading, setLoading] = React.useState(true);
       const [reload, setReload] = React.useState(0);
+      const [runMessage, setRunMessage] = React.useState('');
+      const [runError, setRunError] = React.useState('');
+      const [cancellingId, setCancellingId] = React.useState('');
+
+      const cancelRun = (runId) => {
+        setCancellingId(runId);
+        setRunMessage('');
+        setRunError('');
+        postJson('/ai-phone-qa/task-action', { type: 'cancel', runId })
+          .then((payload) => {
+            setRunMessage(payload.message || '已请求取消');
+            setReload((value) => value + 1);
+          })
+          .catch((reason) => {
+            setRunError(String(reason && reason.message ? reason.message : reason));
+          })
+          .finally(() => setCancellingId(''));
+      };
 
       React.useEffect(() => {
         let alive = true;
@@ -86,6 +120,20 @@ window.__ModuleLoader__.load({
         React.createElement('span', { style: { color: colors.muted } }, label),
         React.createElement('span', { style: { color: colors.text, textAlign: 'right' } }, value),
       );
+      const runRow = (run) => React.createElement(
+        'div',
+        { key: run.id, style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', borderBottom: `1px solid ${colors.border}`, padding: '6px 0', fontSize: '13px' } },
+        React.createElement('span', { style: { color: colors.muted } }, `${run.caseId} · ${run.status}`),
+        React.createElement('span', { style: { color: colors.text, textAlign: 'right', flex: 1 } }, `${formatTime(run.startedAt)} · 步骤 ${run.passedSteps}/${run.totalSteps}`),
+        run.status === 'running'
+          ? React.createElement('button', {
+            type: 'button',
+            disabled: cancellingId === run.id,
+            onClick: () => cancelRun(run.id),
+            style: { cursor: 'pointer', border: `1px solid ${colors.border}`, borderRadius: '8px', padding: '3px 8px', background: 'transparent', color: colors.text, opacity: cancellingId === run.id ? 0.5 : 1 },
+          }, cancellingId === run.id ? '取消中' : '取消')
+          : null,
+      );
 
       const counts = data && data.counts ? data.counts : {};
       const children = [
@@ -108,14 +156,17 @@ window.__ModuleLoader__.load({
           ? React.createElement('div', { key: 'error', style: { color: 'var(--dsw-alias-label-danger, #b42318)', fontSize: '13px' } },
             `任务中心数据加载失败：${error}`)
           : null,
+        runMessage
+          ? React.createElement('div', { key: 'run-message', style: { color: 'var(--dsw-alias-label-success, #18794e)', fontSize: '13px' } }, runMessage)
+          : null,
+        runError
+          ? React.createElement('div', { key: 'run-error', style: { color: 'var(--dsw-alias-label-danger, #b42318)', fontSize: '13px' } }, runError)
+          : null,
         data
           ? React.createElement('div', { key: 'details', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' } },
             React.createElement('div', { style: { border: `1px solid ${colors.border}`, borderRadius: '10px', padding: '10px 12px' } },
               React.createElement('div', { style: { fontWeight: 600, marginBottom: '4px', color: colors.text } }, '最近运行'),
-              ...(data.recentRuns || []).slice(0, 5).map((run) => row(
-                `${run.caseId} · ${run.status}`,
-                `${formatTime(run.startedAt)} · 步骤 ${run.passedSteps}/${run.totalSteps}`,
-              ))),
+              ...(data.recentRuns || []).slice(0, 5).map(runRow)),
             React.createElement('div', { style: { border: `1px solid ${colors.border}`, borderRadius: '10px', padding: '10px 12px' } },
               React.createElement('div', { style: { fontWeight: 600, marginBottom: '4px', color: colors.text } }, '最近缺陷'),
               ...(data.recentDefects || []).slice(0, 5).map((defect) => row(
@@ -153,6 +204,7 @@ window.__ModuleLoader__.load({
         data
           ? React.createElement(DeviceActions, {
             key: 'device-actions',
+            devices: data.devices || [],
             onRefresh: () => setReload((value) => value + 1),
           })
           : null,
@@ -164,31 +216,20 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function DeviceActions({ onRefresh }) {
+    function DeviceActions({ onRefresh, devices }) {
       const [pairAddress, setPairAddress] = React.useState('');
       const [pairCode, setPairCode] = React.useState('');
       const [connectAddress, setConnectAddress] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [message, setMessage] = React.useState('');
       const [error, setError] = React.useState('');
+      const connectedDevices = Array.isArray(devices) ? devices : [];
 
       const send = (action) => {
         setBusy(true);
         setMessage('');
         setError('');
-        fetch(new URL('/ai-phone-qa/device-action', document.baseURI).toString(), {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(action),
-        })
-          .then(async (response) => {
-            const payload = await response.json();
-            if (!response.ok || !payload.ok) {
-              throw new Error(payload && payload.error && payload.error.message ? payload.error.message : `HTTP ${response.status}`);
-            }
-            return payload;
-          })
+        postJson('/ai-phone-qa/device-action', action)
           .then((payload) => {
             setMessage(payload.message || `${payload.type} 操作成功`);
             if (payload.type === 'pair') setPairCode('');
@@ -264,6 +305,16 @@ window.__ModuleLoader__.load({
             }
             send({ type: 'connect', address });
           })),
+        connectedDevices.length > 0
+          ? React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+            React.createElement('div', { style: { fontSize: '12px', color: colors.muted } }, '已连接设备（断开）'),
+            ...connectedDevices.map((device) => React.createElement('div', {
+              key: device.serial,
+              style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '13px' },
+            },
+            React.createElement('span', { style: { color: colors.text } }, `${device.serial}${device.model ? ` · ${device.model}` : ''}`),
+            button('断开', () => send({ type: 'disconnect', address: device.serial })))))
+          : null,
         message
           ? React.createElement('div', { style: { color: 'var(--dsw-alias-label-success, #18794e)', fontSize: '13px' } }, message)
           : null,

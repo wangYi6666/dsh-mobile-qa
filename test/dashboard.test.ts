@@ -102,7 +102,7 @@ describe('DashboardService', () => {
     expect(summary.plugin.name).toBe('dsh-plugin-ai-phone-qa');
   });
 
-  it('registers summary and device-action routes and validates pairing input', async () => {
+  it('registers summary, device-action and task-action routes and validates input', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'ai-phone-qa-dashboard-route-'));
     const routes: Array<{
       kind: string;
@@ -156,8 +156,10 @@ describe('DashboardService', () => {
 
     const summaryRoute = routes.find((value) => value.path === '/ai-phone-qa/summary');
     const actionRoute = routes.find((value) => value.path === '/ai-phone-qa/device-action');
+    const taskRoute = routes.find((value) => value.path === '/ai-phone-qa/task-action');
     expect(summaryRoute).toMatchObject({ kind: 'exact', path: '/ai-phone-qa/summary' });
     expect(actionRoute).toMatchObject({ kind: 'exact', path: '/ai-phone-qa/device-action' });
+    expect(taskRoute).toMatchObject({ kind: 'exact', path: '/ai-phone-qa/task-action' });
 
     let status = 0;
     let responseHeaders: Record<string, string> = {};
@@ -204,6 +206,29 @@ describe('DashboardService', () => {
       error: { code: 'DEVICE_ACTION_INVALID_CODE' },
     });
     expect(actionBody).not.toContain('"code":"123"');
+
+    let taskStatus = 0;
+    let taskBody = '';
+    const taskRequest = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from(JSON.stringify({ type: 'cancel', runId: '   ' }));
+      },
+    };
+    await taskRoute?.handler(taskRequest, {
+      writeHead: (value: number) => {
+        taskStatus = value;
+      },
+      end: (value: string) => {
+        taskBody = value ?? '';
+      },
+    });
+    expect(taskStatus).toBe(400);
+    expect(JSON.parse(taskBody)).toMatchObject({
+      ok: false,
+      error: { code: 'TASK_ACTION_INVALID_RUN_ID' },
+    });
     expect(tools.length).toBe(45);
   });
 });
