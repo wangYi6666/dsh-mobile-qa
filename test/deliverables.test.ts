@@ -4,6 +4,7 @@ import path from 'node:path';
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
+import { CoverageService } from '../src/coverage.js';
 import { DefectService } from '../src/defects.js';
 import { DeliverableService } from '../src/deliverables.js';
 import { RequirementService } from '../src/requirements.js';
@@ -158,12 +159,29 @@ describe('DeliverableService', () => {
       requirementsDir,
     );
     await requirementService.importFile('requirements.yaml');
+    const coverageProject = path.join(baseDir, 'coverage-project');
+    mkdirSync(path.join(coverageProject, 'coverage'), { recursive: true });
+    writeFileSync(path.join(coverageProject, 'package.json'), JSON.stringify({ name: 'coverage-demo' }));
+    writeFileSync(
+      path.join(coverageProject, 'coverage', 'coverage-summary.json'),
+      JSON.stringify({
+        total: {
+          lines: { total: 10, covered: 8, pct: 80 },
+          statements: { total: 10, covered: 8, pct: 80 },
+          functions: { total: 2, covered: 1, pct: 50 },
+          branches: { total: 4, covered: 2, pct: 50 },
+        },
+      }),
+    );
+    const coverageService = new CoverageService({ getStore: async () => store });
+    await coverageService.importSummary({ projectRoot: coverageProject });
     const service = new DeliverableService(
       runApi,
       { casesDir, deliverablesDir },
       defectService,
       performanceApi,
       requirementService,
+      coverageService,
     );
 
     const result = await service.generate({
@@ -181,6 +199,7 @@ describe('DeliverableService', () => {
       defectCandidateCount: 1,
       performanceSampleCount: 1,
       requirementCount: 2,
+      coverageSnapshotCount: 1,
     });
     expect(result.warnings).toEqual([]);
 
@@ -193,6 +212,8 @@ describe('DeliverableService', () => {
       '06_需求追踪矩阵.xlsx',
       '08_性能分析报告.docx',
       '09_性能采样数据.xlsx',
+      '10_白盒覆盖率报告.docx',
+      '11_白盒覆盖率数据.xlsx',
       'README.md',
       'manifest.json',
       '07_自动化脚本/cases/one.yaml',
@@ -235,6 +256,10 @@ describe('DeliverableService', () => {
     const performanceWorkbook = new ExcelJS.Workbook();
     await performanceWorkbook.xlsx.readFile(path.join(result.packageDir, '09_性能采样数据.xlsx'));
     expect(performanceWorkbook.getWorksheet('性能采样')?.rowCount).toBe(2);
+
+    const coverageWorkbook = new ExcelJS.Workbook();
+    await coverageWorkbook.xlsx.readFile(path.join(result.packageDir, '11_白盒覆盖率数据.xlsx'));
+    expect(coverageWorkbook.getWorksheet('覆盖率汇总')?.rowCount).toBe(2);
 
     const summary = JSON.parse(await readFile(path.join(result.packageDir, 'manifest.json'), 'utf8')) as {
       caseCount: number;

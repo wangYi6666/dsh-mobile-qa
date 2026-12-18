@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入与追踪矩阵集成**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成和白盒覆盖率导入**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -9,7 +9,8 @@ Phase 1 实现与真机验证报告：[docs/PHASE1_REPORT.md](docs/PHASE1_REPORT
 Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)  
 Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)  
 Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)  
-需求导入与追踪报告：[docs/REQUIREMENTS_REPORT.md](docs/REQUIREMENTS_REPORT.md)
+需求导入与追踪报告：[docs/REQUIREMENTS_REPORT.md](docs/REQUIREMENTS_REPORT.md)  
+白盒覆盖率报告：[docs/WHITEBOX_REPORT.md](docs/WHITEBOX_REPORT.md)
 
 ## 当前能力
 
@@ -48,7 +49,8 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 - BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
 - 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
 - 由 AI/测试人员完善需求用例草稿（当前已支持生成可编辑骨架和占位断言）。
-- 白盒覆盖率、iOS/Mac 节点、多设备。
+- 白盒测试执行（当前只导入 coverage-summary.json）。
+- iOS/Mac 节点和多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
 ## 环境要求
@@ -241,6 +243,13 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_get_requirement` | 查询需求描述和验收标准 |
 | `phone_generate_case_drafts` | 为未覆盖需求生成可编辑的 YAML 用例草稿 |
 
+白盒覆盖率工具：
+
+| 工具 | 用途 |
+|---|---|
+| `phone_import_coverage` | 导入 Istanbul/Jest/Vitest 的 `coverage-summary.json` |
+| `phone_list_coverage` | 查询持久化覆盖率快照 |
+
 ## 用例示例和运行
 
 仓库包含 [cases/calculator-7x8.yaml](cases/calculator-7x8.yaml)，它使用 Xiaomi 计算器验证 `7 × 8 = 56`。在本地开发环境可以运行：
@@ -345,6 +354,39 @@ pnpm exec tsx scripts/record-case.ts
 - 录制时记录成功操作，失败操作不会进入草稿。
 - 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
 - 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
+
+## 白盒覆盖率导入
+
+当前实现的是 **导入已有覆盖率数据**，不是由插件执行白盒测试：
+
+1. 在目标项目中使用 Jest/Vitest 生成 `json-summary` 报告：
+   - Vitest：`vitest run --coverage --coverage.reporter=json-summary`
+   - Jest：`jest --coverage --coverageReporters=json-summary`
+2. 导入：
+   ```text
+   phone_import_coverage({
+     projectRoot: "D:/your-project",
+     summaryFile: "coverage/coverage-summary.json"
+   })
+   phone_list_coverage({ projectName: "你的项目名" })
+   ```
+
+存储内容：
+
+- 项目名、项目根目录、摘要文件路径和采集时间。
+- 行、语句、函数、分支覆盖率。
+- 覆盖文件数量。
+
+交付包集成：
+
+- 已导入覆盖率快照时，生成 `10_白盒覆盖率报告.docx` 和 `11_白盒覆盖率数据.xlsx`。
+- 报告中明确标注覆盖率来自已有 json-summary，且插件没有执行项目测试。
+
+限制：
+
+- 需要项目自己安装覆盖率工具并生成报告。
+- 尚未实现项目测试执行、覆盖率阈值、增量覆盖率、按需求追踪覆盖率。
+- 小程序源码需要确认覆盖率工具使用的是编译前源码或可解释的 source map。
 
 ## 需求导入与追踪
 
@@ -511,9 +553,10 @@ phone_generate_deliverables({
 边界说明：
 
 - 缺陷清单优先使用数据库中的持久化缺陷（包含人工创建、从失败步骤创建和状态更新）；对于尚未持久化的失败步骤，会补充状态为“待确认”的自动候选。交付前仍需人工审核和定级。
-- 需求追踪矩阵基于用例的 `requirementIds` 字段；未填写该字段的用例会显示为“未关联需求”。
+- 需求追踪矩阵合并已导入需求和用例的 `requirementIds`；未填写该字段的用例会显示为“未关联需求”。
 - 测试用例和总结报告是自动生成的交付草稿，仍需测试负责人审核。
-- 当前不包含性能测试报告、白盒覆盖率报告和 iOS 结果。
+- 性能报告和覆盖率报告仅在已导入性能样本/覆盖率快照时生成。
+- 当前不包含 iOS 结果。
 
 本地验证命令：
 
@@ -571,3 +614,4 @@ pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 - `v0.4.1`：新增需求文件导入（YAML/JSON/Markdown/文本）、需求注册表和交付包需求追踪矩阵集成。
 - `v0.4.2`：新增 DOCX/PDF 需求文本提取和导入。
 - `v0.4.3`：新增未覆盖需求用例草稿生成、草稿覆盖隔离和非草稿用例保护。
+- `v0.5.0`：新增白盒覆盖率快照导入和交付包覆盖率报告/数据工作簿。

@@ -11,6 +11,7 @@ import {
   type TestCase,
 } from './cases.js';
 import type {
+  CoverageSnapshot,
   DefectRecord,
   EvidenceRecord,
   PerformanceSample,
@@ -36,6 +37,10 @@ export interface DeliverableRequirementApi {
   list(limit?: number): Promise<RequirementRecord[]>;
 }
 
+export interface DeliverableCoverageApi {
+  list(filter?: { limit?: number }): Promise<CoverageSnapshot[]>;
+}
+
 export interface DeliverableConfig {
   casesDir: string;
   deliverablesDir: string;
@@ -56,6 +61,7 @@ export interface DeliverableSummary {
   defectCandidateCount: number;
   performanceSampleCount: number;
   requirementCount: number;
+  coverageSnapshotCount: number;
   warningCount: number;
 }
 
@@ -486,6 +492,94 @@ async function writePerformanceWorkbook(filePath: string, samples: PerformanceSa
   await workbook.xlsx.writeFile(filePath);
 }
 
+async function writeCoverageReportDocx(
+  filePath: string,
+  input: {
+    projectName: string;
+    version: string;
+    generatedAt: string;
+    snapshots: CoverageSnapshot[];
+  },
+): Promise<void> {
+  const children: Paragraph[] = [];
+  children.push(new Paragraph({ text: `${input.projectName} 白盒覆盖率报告`, heading: HeadingLevel.TITLE }));
+  children.push(new Paragraph({ text: `项目版本：${input.version}` }));
+  children.push(new Paragraph({ text: `生成时间：${input.generatedAt}` }));
+  children.push(new Paragraph({ text: '数据来源：Istanbul/Jest/Vitest coverage-summary.json（插件仅导入，不执行项目测试）' }));
+  children.push(new Paragraph({ text: '1. 覆盖率概览', heading: HeadingLevel.HEADING_1 }));
+  if (input.snapshots[0]) {
+    const latest = input.snapshots[0];
+    await addDocumentParagraphs(children, [
+      `项目：${latest.projectName}`,
+      `项目根目录：${latest.projectRoot}`,
+      `摘要文件：${latest.summaryPath}`,
+      `采集时间：${latest.capturedAt}`,
+      `行覆盖率：${latest.lines.pct}%（${latest.lines.covered}/${latest.lines.total}）`,
+      `语句覆盖率：${latest.statements.pct}%（${latest.statements.covered}/${latest.statements.total}）`,
+      `函数覆盖率：${latest.functions.pct}%（${latest.functions.covered}/${latest.functions.total}）`,
+      `分支覆盖率：${latest.branches.pct}%（${latest.branches.covered}/${latest.branches.total}）`,
+      `覆盖文件数：${latest.fileCount}`,
+    ]);
+  }
+  children.push(new Paragraph({ text: '2. 历史快照', heading: HeadingLevel.HEADING_1 }));
+  for (const snapshot of input.snapshots) {
+    children.push(new Paragraph({
+      text: `${snapshot.projectName} / ${snapshot.capturedAt}：行 ${snapshot.lines.pct}%、语句 ${snapshot.statements.pct}%、函数 ${snapshot.functions.pct}%、分支 ${snapshot.branches.pct}%`,
+    }));
+  }
+  children.push(new Paragraph({ text: '3. 使用限制', heading: HeadingLevel.HEADING_1 }));
+  await addDocumentParagraphs(children, [
+    '覆盖率数据来自项目自身的覆盖率工具。需要先在目标项目中选择测试框架并生成 json-summary reporter。',
+    '本插件当前不执行白盒项目测试，也没有设置覆盖率通过阈值。',
+    '整体覆盖率不能替代对关键需求、风险路径和新增代码的检查。',
+    '如果项目包含微信小程序源码，应确保覆盖率工具覆盖了编译前的源码或提供可解释的 source map。',
+  ]);
+
+  const doc = new Document({
+    creator: 'ai-phone-qa',
+    title: `${input.projectName} 白盒覆盖率报告`,
+    sections: [{ children }],
+  });
+  await writeFile(filePath, await Packer.toBuffer(doc));
+}
+
+async function writeCoverageWorkbook(filePath: string, snapshots: CoverageSnapshot[]): Promise<void> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'ai-phone-qa';
+  workbook.created = new Date();
+  addSheet(
+    workbook,
+    '覆盖率汇总',
+    [
+      { header: '快照ID', key: 'id', width: 10 },
+      { header: '项目', key: 'projectName', width: 24 },
+      { header: '项目根目录', key: 'projectRoot', width: 40 },
+      { header: '摘要文件', key: 'summaryPath', width: 40 },
+      { header: '采集时间', key: 'capturedAt', width: 24 },
+      { header: '文件数', key: 'fileCount', width: 10 },
+      { header: '行覆盖%', key: 'linePct', width: 10 },
+      { header: '行覆盖/总数', key: 'lineCovered', width: 14 },
+      { header: '语句覆盖%', key: 'statementPct', width: 12 },
+      { header: '函数覆盖%', key: 'functionPct', width: 12 },
+      { header: '分支覆盖%', key: 'branchPct', width: 12 },
+    ],
+    snapshots.map((snapshot) => ({
+      id: snapshot.id,
+      projectName: snapshot.projectName,
+      projectRoot: snapshot.projectRoot,
+      summaryPath: snapshot.summaryPath,
+      capturedAt: snapshot.capturedAt,
+      fileCount: snapshot.fileCount,
+      linePct: snapshot.lines.pct,
+      lineCovered: `${snapshot.lines.covered}/${snapshot.lines.total}`,
+      statementPct: snapshot.statements.pct,
+      functionPct: snapshot.functions.pct,
+      branchPct: snapshot.branches.pct,
+    })),
+  );
+  await workbook.xlsx.writeFile(filePath);
+}
+
 export class DeliverableService {
   constructor(
     private readonly runApi: DeliverableRunApi,
@@ -493,6 +587,7 @@ export class DeliverableService {
     private readonly defectApi?: DeliverableDefectApi,
     private readonly performanceApi?: DeliverablePerformanceApi,
     private readonly requirementApi?: DeliverableRequirementApi,
+    private readonly coverageApi?: DeliverableCoverageApi,
   ) {}
 
   private async loadCases(
@@ -903,6 +998,7 @@ export class DeliverableService {
     const defects = this.buildDefectCandidates(runs, cases, persistedDefects);
     const performanceSamples = this.performanceApi ? await this.performanceApi.list({ limit: 500 }) : [];
     const requirements = this.requirementApi ? await this.requirementApi.list(500) : [];
+    const coverageSnapshots = this.coverageApi ? await this.coverageApi.list({ limit: 500 }) : [];
 
     const baseName = sanitizeFilePart(input.outputName?.trim() || `${projectName}_AI真机测试交付包_${version}`);
     let packageDir = path.join(this.config.deliverablesDir, baseName);
@@ -953,6 +1049,14 @@ export class DeliverableService {
         await writePerformanceWorkbook(filePath, performanceSamples);
       });
     }
+    if (coverageSnapshots.length > 0) {
+      await writeTracked('10_白盒覆盖率报告.docx', async (filePath) => {
+        await writeCoverageReportDocx(filePath, { projectName, version, generatedAt, snapshots: coverageSnapshots });
+      });
+      await writeTracked('11_白盒覆盖率数据.xlsx', async (filePath) => {
+        await writeCoverageWorkbook(filePath, coverageSnapshots);
+      });
+    }
 
     for (const copied of await this.copyCases(this.config.casesDir, caseFiles, packageDir)) {
       files.push(copied);
@@ -973,6 +1077,7 @@ export class DeliverableService {
       `- 缺陷清单：${defects.length}`,
       `- 性能采样：${performanceSamples.length}`,
       `- 需求：${requirements.length}`,
+      `- 白盒覆盖率快照：${coverageSnapshots.length}`,
       '',
       '## 文件说明',
       '',
@@ -984,6 +1089,8 @@ export class DeliverableService {
       '- `06_需求追踪矩阵.xlsx`：用例与需求的追踪关系。',
       '- `08_性能分析报告.docx`：包级性能采样分析（存在性能样本时生成）。',
       '- `09_性能采样数据.xlsx`：性能采样原始数据（存在性能样本时生成）。',
+      '- `10_白盒覆盖率报告.docx`：代码覆盖率分析（存在覆盖率快照时生成）。',
+      '- `11_白盒覆盖率数据.xlsx`：覆盖率快照数据（存在覆盖率快照时生成）。',
       '- `07_自动化脚本/`：YAML 自动化用例。',
       '- `evidence/`：执行证据附件（如启用）。',
       '',
@@ -1003,6 +1110,7 @@ export class DeliverableService {
       defectCandidateCount: defects.length,
       performanceSampleCount: performanceSamples.length,
       requirementCount: requirements.length,
+      coverageSnapshotCount: coverageSnapshots.length,
       warnings,
       files,
     };
@@ -1025,6 +1133,7 @@ export class DeliverableService {
         defectCandidateCount: defects.length,
         performanceSampleCount: performanceSamples.length,
         requirementCount: requirements.length,
+        coverageSnapshotCount: coverageSnapshots.length,
         warningCount: warnings.length,
       },
       warnings,

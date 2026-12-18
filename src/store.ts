@@ -155,6 +155,42 @@ export interface UpdateDefectInput {
   analysis?: string;
 }
 
+export interface CoverageMetric {
+  total: number;
+  covered: number;
+  pct: number;
+}
+
+export interface CoverageSnapshot {
+  id: number;
+  projectName: string;
+  projectRoot: string;
+  summaryPath: string;
+  capturedAt: string;
+  lines: CoverageMetric;
+  statements: CoverageMetric;
+  functions: CoverageMetric;
+  branches: CoverageMetric;
+  fileCount: number;
+}
+
+export interface CreateCoverageSnapshotInput {
+  projectName: string;
+  projectRoot: string;
+  summaryPath: string;
+  capturedAt: string;
+  lines: CoverageMetric;
+  statements: CoverageMetric;
+  functions: CoverageMetric;
+  branches: CoverageMetric;
+  fileCount: number;
+}
+
+export interface CoverageFilter {
+  projectName?: string;
+  limit?: number;
+}
+
 export interface RequirementRecord {
   id: string;
   title: string;
@@ -306,6 +342,29 @@ function rowToStep(row: Row, evidenceRows: EvidenceRecord[]): StepResultRecord {
 
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === 'number' ? value : undefined;
+}
+
+function coverageMetricFromRow(row: Row, prefix: string): CoverageMetric {
+  return {
+    total: requiredNumber(row[`${prefix}_total`]),
+    covered: requiredNumber(row[`${prefix}_covered`]),
+    pct: requiredNumber(row[`${prefix}_pct`]),
+  };
+}
+
+function rowToCoverageSnapshot(row: Row): CoverageSnapshot {
+  return {
+    id: requiredNumber(row.id),
+    projectName: requiredString(row.project_name),
+    projectRoot: requiredString(row.project_root),
+    summaryPath: requiredString(row.summary_path),
+    capturedAt: requiredString(row.captured_at),
+    lines: coverageMetricFromRow(row, 'lines'),
+    statements: coverageMetricFromRow(row, 'statements'),
+    functions: coverageMetricFromRow(row, 'functions'),
+    branches: coverageMetricFromRow(row, 'branches'),
+    fileCount: requiredNumber(row.file_count),
+  };
 }
 
 function rowToRequirement(row: Row): RequirementRecord {
@@ -495,6 +554,28 @@ CREATE TABLE IF NOT EXISTS requirements (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS coverage_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_name TEXT NOT NULL,
+  project_root TEXT NOT NULL,
+  summary_path TEXT NOT NULL,
+  captured_at TEXT NOT NULL,
+  lines_total INTEGER NOT NULL,
+  lines_covered INTEGER NOT NULL,
+  lines_pct REAL NOT NULL,
+  statements_total INTEGER NOT NULL,
+  statements_covered INTEGER NOT NULL,
+  statements_pct REAL NOT NULL,
+  functions_total INTEGER NOT NULL,
+  functions_covered INTEGER NOT NULL,
+  functions_pct REAL NOT NULL,
+  branches_total INTEGER NOT NULL,
+  branches_covered INTEGER NOT NULL,
+  branches_pct REAL NOT NULL,
+  file_count INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_coverage_project ON coverage_snapshots(project_name, captured_at DESC);
 `;
 
 export class RunStore {
@@ -976,6 +1057,57 @@ export class RunStore {
     const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
     const rows = this.queryAll<Row>('SELECT * FROM requirements ORDER BY id ASC LIMIT ?', [safeLimit]);
     return rows.map(rowToRequirement);
+  }
+
+  async createCoverageSnapshot(input: CreateCoverageSnapshotInput): Promise<CoverageSnapshot> {
+    this.run(
+      `INSERT INTO coverage_snapshots
+       (project_name, project_root, summary_path, captured_at,
+        lines_total, lines_covered, lines_pct, statements_total, statements_covered, statements_pct,
+        functions_total, functions_covered, functions_pct, branches_total, branches_covered, branches_pct, file_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.projectName,
+        input.projectRoot,
+        input.summaryPath,
+        input.capturedAt,
+        input.lines.total,
+        input.lines.covered,
+        input.lines.pct,
+        input.statements.total,
+        input.statements.covered,
+        input.statements.pct,
+        input.functions.total,
+        input.functions.covered,
+        input.functions.pct,
+        input.branches.total,
+        input.branches.covered,
+        input.branches.pct,
+        input.fileCount,
+      ],
+    );
+    await this.persist();
+    const idRow = this.queryOne<Row>('SELECT last_insert_rowid() AS id');
+    const id = requiredNumber(idRow?.id);
+    const row = this.queryOne<Row>('SELECT * FROM coverage_snapshots WHERE id = ?', [id]);
+    if (!row) throw new PluginError('COVERAGE_WRITE_FAILED', 'Coverage snapshot was not persisted.');
+    return rowToCoverageSnapshot(row);
+  }
+
+  async listCoverageSnapshots(filter: CoverageFilter = {}): Promise<CoverageSnapshot[]> {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    if (filter.projectName) {
+      where.push('project_name = ?');
+      params.push(filter.projectName);
+    }
+    const limit = Math.max(1, Math.min(500, Math.trunc(filter.limit ?? 100)));
+    params.push(limit);
+    const rows = this.queryAll<Row>(
+      `SELECT * FROM coverage_snapshots ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY captured_at DESC LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToCoverageSnapshot);
   }
 }
 

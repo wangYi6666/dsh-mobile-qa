@@ -3,6 +3,8 @@ import { AdbClient } from './adb.js';
 import { CaseDraftService } from './case-drafts.js';
 import { createCaseDraftTools } from './case-draft-tools.js';
 import { Config, resolveConfig } from './config.js';
+import { CoverageService } from './coverage.js';
+import { createCoverageTools } from './coverage-tools.js';
 import { DefectService } from './defects.js';
 import { createDefectTools } from './defect-tools.js';
 import { DeliverableService } from './deliverables.js';
@@ -42,6 +44,8 @@ export { RequirementService, parseRequirementsContent, resolveRequirementPath, p
 export { createRequirementTools } from './requirement-tools.js';
 export { CaseDraftService } from './case-drafts.js';
 export { createCaseDraftTools } from './case-draft-tools.js';
+export { CoverageService, parseCoverageSummary } from './coverage.js';
+export { createCoverageTools } from './coverage-tools.js';
 
 export function apply(ctx: Context, config: Config) {
   const resolvedConfig = resolveConfig(config);
@@ -52,6 +56,7 @@ export function apply(ctx: Context, config: Config) {
   const performance = new PerformanceService(adb, runService);
   const requirements = new RequirementService(runService, resolvedConfig.requirementsDir);
   const caseDrafts = new CaseDraftService(runService, { casesDir: resolvedConfig.casesDir });
+  const coverage = new CoverageService(runService);
   const deliverables = new DeliverableService(
     runService,
     {
@@ -61,6 +66,7 @@ export function apply(ctx: Context, config: Config) {
     defects,
     performance,
     requirements,
+    coverage,
   );
   const tools = [
     ...createPhoneTools(adb, recorder),
@@ -71,6 +77,7 @@ export function apply(ctx: Context, config: Config) {
     ...createPerformanceTools(performance),
     ...createRequirementTools(requirements),
     ...createCaseDraftTools(caseDrafts),
+    ...createCoverageTools(coverage),
   ];
 
   for (const tool of tools) {

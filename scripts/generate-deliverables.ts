@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AdbClient } from '../src/adb.js';
 import { resolveConfig } from '../src/config.js';
+import { CoverageService } from '../src/coverage.js';
 import { DefectService } from '../src/defects.js';
 import { DeliverableService } from '../src/deliverables.js';
 import { PerformanceService } from '../src/performance.js';
@@ -29,6 +30,7 @@ const runService = new RunService(adb, config);
 const defectService = new DefectService(runService);
 const performanceService = new PerformanceService(adb, runService);
 const requirementService = new RequirementService(runService, config.requirementsDir);
+const coverageService = new CoverageService(runService);
 const deliverables = new DeliverableService(
   runService,
   {
@@ -38,6 +40,7 @@ const deliverables = new DeliverableService(
   defectService,
   performanceService,
   requirementService,
+  coverageService,
 );
 
 async function main() {
