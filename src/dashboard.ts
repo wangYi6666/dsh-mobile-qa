@@ -125,11 +125,11 @@ async function readPluginInfo(): Promise<{ name: string; version: string }> {
     const raw = await readFile(new URL('../package.json', import.meta.url), 'utf8');
     const packageJson = JSON.parse(raw) as { name?: unknown; version?: unknown };
     return {
-      name: typeof packageJson.name === 'string' ? packageJson.name : 'dsh-plugin-ai-phone-qa',
+      name: typeof packageJson.name === 'string' ? packageJson.name : 'dsh-mobile-qa',
       version: typeof packageJson.version === 'string' ? packageJson.version : 'unknown',
     };
   } catch {
-    return { name: 'dsh-plugin-ai-phone-qa', version: 'unknown' };
+    return { name: 'dsh-mobile-qa', version: 'unknown' };
   }
 }
 

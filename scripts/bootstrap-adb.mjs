@@ -48,7 +48,7 @@ if (!url) {
 function download(targetUrl, output, redirects = 0) {
   return new Promise((resolve, reject) => {
     https
-      .get(targetUrl, { headers: { 'User-Agent': 'ai-phone-qa-adb-bootstrap' } }, (response) => {
+      .get(targetUrl, { headers: { 'User-Agent': 'dsh-mobile-qa-adb-bootstrap' } }, (response) => {
         const status = response.statusCode ?? 0;
         if (status >= 300 && status < 400 && response.headers.location && redirects < 5) {
           response.resume();
@@ -102,4 +102,4 @@ if (!existsSync(adbPath)) {
   process.exit(1);
 }
 console.log(`ADB ready: ${adbPath}`);
-console.log(`Set adbPath to this value in the ai-phone-qa plugin config if ADB is not on PATH.`);
+console.log(`Set adbPath to this value in the dsh-mobile-qa plugin config if ADB is not on PATH.`);

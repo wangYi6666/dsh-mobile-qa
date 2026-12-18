@@ -202,7 +202,7 @@ async function writeTestPlanDocx(
   children.push(new Paragraph({ text: `${input.projectName} AI 真机测试计划`, heading: HeadingLevel.TITLE }));
   children.push(new Paragraph({ text: `项目版本：${input.version}` }));
   children.push(new Paragraph({ text: `生成时间：${input.generatedAt}` }));
-  children.push(new Paragraph({ text: '生成工具：DeepSeek Harness ai-phone-qa 插件' }));
+  children.push(new Paragraph({ text: '生成工具：DeepSeek Harness dsh-mobile-qa 插件' }));
 
   children.push(new Paragraph({ text: '1. 测试目标', heading: HeadingLevel.HEADING_1 }));
   await addDocumentParagraphs(children, [
@@ -236,7 +236,7 @@ async function writeTestPlanDocx(
   const serials = [...new Set(input.runs.map((run) => run.serial).filter((value): value is string => Boolean(value)))];
   await addDocumentParagraphs(children, [
     `执行设备：${serials.length > 0 ? serials.join('，') : '尚未提供执行记录'}`,
-    '测试端：DeepSeek Harness + ai-phone-qa 插件 + Google ADB Platform Tools',
+    '测试端：DeepSeek Harness + dsh-mobile-qa 插件 + Google ADB Platform Tools',
     '设备连接：Android 无线调试/USB 调试，设备需使用测试账号和测试数据。',
   ]);
 
@@ -279,7 +279,7 @@ async function writeTestPlanDocx(
   ]);
 
   const doc = new Document({
-    creator: 'ai-phone-qa',
+    creator: 'dsh-mobile-qa',
     title: `${input.projectName} AI 真机测试计划`,
     sections: [{ children }],
   });
@@ -358,7 +358,7 @@ async function writeSummaryDocx(
   ]);
 
   const doc = new Document({
-    creator: 'ai-phone-qa',
+    creator: 'dsh-mobile-qa',
     title: `${input.projectName} AI 真机测试总结报告`,
     sections: [{ children }],
   });
@@ -426,7 +426,7 @@ async function writePerformanceReportDocx(
   ]);
 
   const doc = new Document({
-    creator: 'ai-phone-qa',
+    creator: 'dsh-mobile-qa',
     title: `${input.projectName} 性能分析报告`,
     sections: [{ children }],
   });
@@ -536,7 +536,7 @@ async function writeCoverageReportDocx(
   ]);
 
   const doc = new Document({
-    creator: 'ai-phone-qa',
+    creator: 'dsh-mobile-qa',
     title: `${input.projectName} 白盒覆盖率报告`,
     sections: [{ children }],
   });
@@ -719,7 +719,7 @@ export class DeliverableService {
     fileByCaseId: Map<string, string>,
   ): Promise<void> {
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'ai-phone-qa';
+    workbook.creator = 'dsh-mobile-qa';
     workbook.created = new Date();
 
     const latest = new Map<string, RunDetails | undefined>();
@@ -771,7 +771,7 @@ export class DeliverableService {
 
   private async writeExecutionWorkbook(filePath: string, runs: RunDetails[], cases: TestCase[]): Promise<void> {
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'ai-phone-qa';
+    workbook.creator = 'dsh-mobile-qa';
     workbook.created = new Date();
 
     const summaryRows = runs.map((run) => ({
@@ -858,7 +858,7 @@ export class DeliverableService {
 
   private async writeDefectWorkbook(filePath: string, defects: DefectCandidate[]): Promise<void> {
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'ai-phone-qa';
+    workbook.creator = 'dsh-mobile-qa';
     workbook.created = new Date();
     addSheet(
       workbook,
@@ -890,7 +890,7 @@ export class DeliverableService {
     requirements: RequirementRecord[],
   ): Promise<void> {
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'ai-phone-qa';
+    workbook.creator = 'dsh-mobile-qa';
     workbook.created = new Date();
     const requirementMap = new Map<string, { title: string; cases: TestCase[] }>();
 

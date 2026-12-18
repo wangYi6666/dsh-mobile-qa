@@ -99,7 +99,7 @@ describe('DashboardService', () => {
       address: '192.168.1.20:5555',
     }]);
     expect(summary.deviceWarnings).toEqual([]);
-    expect(summary.plugin.name).toBe('dsh-plugin-ai-phone-qa');
+    expect(summary.plugin.name).toBe('dsh-mobile-qa');
   });
 
   it('registers summary, device-action and task-action routes and validates input', async () => {
@@ -177,7 +177,7 @@ describe('DashboardService', () => {
     expect(responseHeaders['content-type']).toContain('application/json');
     const payload = JSON.parse(body) as { counts: { cases: number }; plugin: { name: string } };
     expect(payload.counts.cases).toBe(0);
-    expect(payload.plugin.name).toBe('dsh-plugin-ai-phone-qa');
+    expect(payload.plugin.name).toBe('dsh-mobile-qa');
 
     let actionStatus = 0;
     let actionBody = '';

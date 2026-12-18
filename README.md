@@ -13,12 +13,12 @@
 - Android 真机链路已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上完成真实设备验证。
 - Windows OCR 已在真实 Android 截图上验证，并接入 `tapText` 的自动回退链。
 - iOS 已实现 WebDriverAgent 客户端和状态/截图/点击工具，尚未在真实 iOS 设备上验证。
-- 仓库持续维护中；当前插件版本为 `0.13.0`。
+- 仓库持续维护中；当前插件版本为 `0.14.0`。
 
 基本信息：
 
-- 插件包名：`dsh-plugin-ai-phone-qa`
-- Cordis 插件 id：`ai-phone-qa`
+- 插件包名：`dsh-mobile-qa`
+- Cordis 插件 id：`ai-phone-qa`（为兼容已有 profile 配置保持不变）
 - 仓库：Gitee <https://gitee.com/wangYi66666/dsh-mobile-qa> / GitHub <https://github.com/wangYi6666/dsh-mobile-qa>
 - 许可证：[Apache-2.0](LICENSE)
 - 工具数量：52 个
@@ -140,7 +140,7 @@ DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试�
 
 **方式 A：使用发布包（推荐给测试使用者）**
 
-维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-plugin-ai-phone-qa-0.13.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
+维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.14.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
 
 **方式 B：从源码构建**
 
@@ -158,10 +158,10 @@ pnpm pack --pack-destination dist
 然后安装到 DSH profile：
 
 ```powershell
-dsh plugin --profile my-phone-qa add -w .\dist\dsh-plugin-ai-phone-qa-0.13.0.tgz
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.14.0.tgz
 ```
 
-> `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-plugin-ai-phone-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。`desktop` profile 由 Electron 桌面端独占管理，普通 `dsh plugin` CLI 可能被拒绝（`profile "desktop" is managed exclusively by the Electron application`）；此时请使用桌面端 **Plugins** 页面安装本地 tgz，或使用桌面端自带的 CLI。
+> `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-mobile-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。`desktop` profile 由 Electron 桌面端独占管理，普通 `dsh plugin` CLI 可能被拒绝（`profile "desktop" is managed exclusively by the Electron application`）；此时请使用桌面端 **Plugins** 页面安装本地 tgz，或使用桌面端自带的 CLI。
 
 ### 2. 配置插件
 
@@ -169,7 +169,7 @@ dsh plugin --profile my-phone-qa add -w .\dist\dsh-plugin-ai-phone-qa-0.13.0.tgz
 
 ```yaml
 - id: ai-phone-qa
-  name: dsh-plugin-ai-phone-qa
+  name: dsh-mobile-qa
   config:
     adbPath: 'C:\Android\platform-tools\adb.exe'
     dataDir: 'C:\ai-phone-qa-data'
@@ -324,7 +324,7 @@ pnpm bootstrap:adb
 dsh plugin --profile ai-phone-qa-test add -w D:\ai-phone-qa
 ```
 
-> 某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-plugin-ai-phone-qa` 追加到该 profile 的 bundle 列表。
+> 某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-mobile-qa` 追加到该 profile 的 bundle 列表。
 
 安装后检查组合配置：
 
@@ -332,7 +332,7 @@ dsh plugin --profile ai-phone-qa-test add -w D:\ai-phone-qa
 dsh --profile ai-phone-qa-test --dump-config
 ```
 
-确认输出中包含 `# == dsh-plugin-ai-phone-qa` 和 `id: ai-phone-qa`。重启/启动对应 DSH profile 后，工具会出现在 AI 的工具列表中。
+确认输出中包含 `# == dsh-mobile-qa` 和 `id: ai-phone-qa`。重启/启动对应 DSH profile 后，工具会出现在 AI 的工具列表中。
 
 ### 配置示例
 
@@ -340,7 +340,7 @@ dsh --profile ai-phone-qa-test --dump-config
 
 ```yaml
 - id: ai-phone-qa
-  name: dsh-plugin-ai-phone-qa
+  name: dsh-mobile-qa
   config:
     adbPath: 'D:\ai-phone-qa\.tools\platform-tools\adb.exe'
     defaultDevice: ''
@@ -1100,6 +1100,7 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.11.0`：新增 Windows 内置 OCR、截图 OCR 和按 OCR 文本点击工具。
 - `v0.12.0`：将 OCR 自动接入 `tapText` 的 UI dump/文本缺失回退链，并记录步骤详情和截图证据。
 - `v0.13.0`：新增基于 WebDriverAgent 的 iOS 状态、截图和按文本点击工具。
+- `v0.14.0`：插件包名改为 `dsh-mobile-qa`，与 Git 仓库名保持一致；Cordis 内部 id 保持 `ai-phone-qa` 以兼容已有 profile。
 
 ## 许可证
 

@@ -17,7 +17,7 @@ describe('client settings section', () => {
       },
     });
 
-    expect(entry?.id).toBe('dsh-plugin-ai-phone-qa');
+    expect(entry?.id).toBe('dsh-mobile-qa');
     expect(source).toContain('/ai-phone-qa/summary');
     expect(source).toContain('device-action');
     expect(source).toContain('task-action');
