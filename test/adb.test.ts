@@ -1,6 +1,9 @@
 import { Buffer } from 'node:buffer';
+import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
 import {
+  computeScreenshotHashes,
+  hammingDistanceHex,
   parseCurrentAppFromActivityDump,
   parseCurrentAppFromWindowDump,
   parseDevicesOutput,
@@ -9,6 +12,36 @@ import {
   parseWmDensity,
   parseWmSize,
 } from '../src/adb.js';
+
+function makePatternPng(offset: number): Buffer {
+  const png = new PNG({ width: 64, height: 64 });
+  for (let y = 0; y < png.height; y += 1) {
+    for (let x = 0; x < png.width; x += 1) {
+      const index = (y * png.width + x) * 4;
+      const shade = (x * 3 + y * 2 + offset) % 255;
+      png.data[index] = shade;
+      png.data[index + 1] = (shade * 2) % 255;
+      png.data[index + 2] = (shade * 3) % 255;
+      png.data[index + 3] = 255;
+    }
+  }
+  return PNG.sync.write(png);
+}
+
+describe('screen fingerprint cache helpers', () => {
+  it('produces stable hashes for the same image and detects a changed image', () => {
+    const first = computeScreenshotHashes(makePatternPng(0), { left: 16, top: 16, right: 40, bottom: 40 });
+    const same = computeScreenshotHashes(makePatternPng(0), { left: 16, top: 16, right: 40, bottom: 40 });
+    const different = computeScreenshotHashes(makePatternPng(37), { left: 16, top: 16, right: 40, bottom: 40 });
+    expect(first.regionHash).toBeTypeOf('string');
+    expect(first.width).toBe(64);
+    expect(first.height).toBe(64);
+    expect(hammingDistanceHex(first.screenHash, same.screenHash)).toBe(0);
+    expect(hammingDistanceHex(first.screenHash, different.screenHash)).toBeGreaterThan(0);
+    expect(hammingDistanceHex('00', 'ff')).toBe(8);
+    expect(hammingDistanceHex('00', '0000')).toBe(256);
+  });
+});
 
 describe('ADB output parsing', () => {
   it('parses connected, offline and wireless device rows', () => {

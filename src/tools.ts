@@ -465,7 +465,7 @@ export function createPhoneTools(adb: PhoneAdbApi, recorder?: StepRecorder) {
 
     defineTool({
       name: 'phone_tap_text',
-      description: 'Find an element by visible text/content-description in the current UI dump and tap its center. Prefer clickable, smallest matching elements.',
+      description: 'Find an element by visible text/content-description in the current UI dump and tap its center. Prefer clickable, smallest matching elements. When a cached target exists, it is reused only after foreground activity and screenshot fingerprint checks pass.',
       parameters: {
         text: { type: 'string', required: true, description: 'Text or content-description to find.' },
         exact: { type: 'boolean', description: 'Require an exact match. Defaults to false (substring match).' },

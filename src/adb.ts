@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 import type { ResolvedPhoneConfig } from './config.js';
 import { AdbError, isAbortError, toToolError, truncate, type ToolError } from './errors.js';
 import {
@@ -102,7 +103,35 @@ export interface TapTextResult {
     className: string;
     bounds: { left: number; top: number; right: number; bottom: number };
   };
+  cache?: {
+    hit: boolean;
+    score?: number;
+    ageMs?: number;
+  };
   error?: ToolError;
+}
+
+export interface TapTextCacheEntry {
+  key: string;
+  serial: string;
+  text: string;
+  exact: boolean;
+  index: number;
+  packageName: string;
+  activity: string;
+  target: {
+    x: number;
+    y: number;
+    matchedBy: 'text' | 'description';
+    resourceId: string;
+    className: string;
+    bounds: { left: number; top: number; right: number; bottom: number };
+  };
+  screenWidth: number;
+  screenHeight: number;
+  screenHash: string;
+  regionHash: string;
+  capturedAt: string;
 }
 
 export interface ConnectResult {
@@ -340,6 +369,90 @@ export function parseCpuInfoForPackage(output: string, packageName: string): num
   return found ? Number(total.toFixed(2)) : undefined;
 }
 
+function averageHashForRegion(
+  png: PNG,
+  region: { x: number; y: number; width: number; height: number },
+): string {
+  const grid = 16;
+  const values: number[] = [];
+  for (let row = 0; row < grid; row += 1) {
+    const y0 = region.y + Math.floor((row * region.height) / grid);
+    const y1 = Math.max(y0 + 1, region.y + Math.floor(((row + 1) * region.height) / grid));
+    for (let column = 0; column < grid; column += 1) {
+      const x0 = region.x + Math.floor((column * region.width) / grid);
+      const x1 = Math.max(x0 + 1, region.x + Math.floor(((column + 1) * region.width) / grid));
+      const stepX = Math.max(1, Math.floor((x1 - x0) / 4));
+      const stepY = Math.max(1, Math.floor((y1 - y0) / 4));
+      let sum = 0;
+      let count = 0;
+      for (let y = y0; y < y1 && y < png.height; y += stepY) {
+        for (let x = x0; x < x1 && x < png.width; x += stepX) {
+          const offset = (y * png.width + x) * 4;
+          const red = png.data[offset] ?? 0;
+          const green = png.data[offset + 1] ?? 0;
+          const blue = png.data[offset + 2] ?? 0;
+          sum += 0.299 * red + 0.587 * green + 0.114 * blue;
+          count += 1;
+        }
+      }
+      values.push(count > 0 ? sum / count : 0);
+    }
+  }
+  const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+  let hex = '';
+  let byte = 0;
+  let bits = 0;
+  for (const value of values) {
+    byte = (byte << 1) | (value >= average ? 1 : 0);
+    bits += 1;
+    if (bits === 8) {
+      hex += byte.toString(16).padStart(2, '0');
+      byte = 0;
+      bits = 0;
+    }
+  }
+  return hex;
+}
+
+export function hammingDistanceHex(leftHex: string, rightHex: string): number {
+  const left = Buffer.from(leftHex, 'hex');
+  const right = Buffer.from(rightHex, 'hex');
+  if (left.length === 0 || left.length !== right.length) return 256;
+  let distance = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    let value = (left[index] ?? 0) ^ (right[index] ?? 0);
+    while (value > 0) {
+      distance += value & 1;
+      value >>= 1;
+    }
+  }
+  return distance;
+}
+
+export function computeScreenshotHashes(
+  data: Buffer,
+  bounds?: { left: number; top: number; right: number; bottom: number },
+): { width: number; height: number; screenHash: string; regionHash?: string } {
+  const png = PNG.sync.read(data);
+  const screenHash = averageHashForRegion(png, { x: 0, y: 0, width: png.width, height: png.height });
+  let regionHash: string | undefined;
+  if (bounds) {
+    const paddingX = Math.max(8, Math.round((bounds.right - bounds.left) * 0.2));
+    const paddingY = Math.max(8, Math.round((bounds.bottom - bounds.top) * 0.2));
+    const x0 = Math.max(0, Math.min(png.width - 1, bounds.left - paddingX));
+    const y0 = Math.max(0, Math.min(png.height - 1, bounds.top - paddingY));
+    const x1 = Math.max(x0 + 1, Math.min(png.width, bounds.right + paddingX));
+    const y1 = Math.max(y0 + 1, Math.min(png.height, bounds.bottom + paddingY));
+    regionHash = averageHashForRegion(png, { x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+  }
+  return {
+    width: png.width,
+    height: png.height,
+    screenHash,
+    ...(regionHash ? { regionHash } : {}),
+  };
+}
+
 export function parseCurrentAppFromActivityDump(
   output: string,
 ): { packageName: string; activity: string; component: string; raw: string } | null {
@@ -426,6 +539,8 @@ function shellQuote(value: string): string {
 
 export class AdbClient implements PhoneAdbApi {
   private readonly tmpDir: string;
+  private tapCache?: Map<string, TapTextCacheEntry>;
+  private tapCacheLoaded = false;
 
   constructor(private readonly config: ResolvedPhoneConfig) {
     this.tmpDir = path.join(config.dataDir, 'tmp');
@@ -565,6 +680,80 @@ export class AdbClient implements PhoneAdbApi {
     const filePath = path.join(dir, `${prefix}-${stamp}-${randomUUID().slice(0, 8)}.${extension}`);
     await writeFile(filePath, data);
     return filePath;
+  }
+
+  private tapCachePath(): string {
+    return path.join(this.config.dataDir, 'operation-cache.json');
+  }
+
+  private async loadTapCache(): Promise<Map<string, TapTextCacheEntry>> {
+    if (this.tapCache && this.tapCacheLoaded) return this.tapCache;
+    const entries = new Map<string, TapTextCacheEntry>();
+    try {
+      const raw = JSON.parse(await readFile(this.tapCachePath(), 'utf8')) as unknown;
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (
+            item
+            && typeof item === 'object'
+            && typeof (item as TapTextCacheEntry).key === 'string'
+            && typeof (item as TapTextCacheEntry).screenHash === 'string'
+            && typeof (item as TapTextCacheEntry).regionHash === 'string'
+          ) {
+            entries.set((item as TapTextCacheEntry).key, item as TapTextCacheEntry);
+          }
+        }
+      }
+    } catch {
+      // Missing or malformed cache files are treated as a cold cache.
+    }
+    this.tapCache = entries;
+    this.tapCacheLoaded = true;
+    return entries;
+  }
+
+  private async saveTapCache(): Promise<void> {
+    if (!this.tapCache) return;
+    const now = Date.now();
+    const ttl = this.config.tapTextCacheTtlMs;
+    const fresh = [...this.tapCache.values()].filter((entry) => {
+      const captured = Date.parse(entry.capturedAt);
+      return Number.isFinite(captured) && now - captured <= ttl;
+    });
+    this.tapCache = new Map(fresh.map((entry) => [entry.key, entry]));
+    try {
+      await mkdir(this.config.dataDir, { recursive: true });
+      await writeFile(this.tapCachePath(), JSON.stringify(fresh, null, 2), 'utf8');
+    } catch {
+      // A cache write failure must never make the phone action fail.
+    }
+  }
+
+  private async capturePng(
+    serial: string,
+    signal?: AbortSignal,
+  ): Promise<{ data: Buffer; width: number; height: number }> {
+    const result = await this.run(['-s', serial, 'exec-out', 'screencap', '-p'], signal, {
+      timeoutMs: Math.max(this.config.commandTimeoutMs, 30000),
+    });
+    if (result.exitCode !== 0) {
+      throw new AdbError('SCREENSHOT_FAILED', 'Failed to capture Android screenshot.', errorText(result));
+    }
+    const data = result.stdout;
+    const dimensions = parsePngDimensions(data);
+    if (!dimensions) {
+      throw new AdbError('SCREENSHOT_INVALID', 'ADB returned data that is not a valid PNG screenshot.', errorText(result));
+    }
+    return { data, width: dimensions.width, height: dimensions.height };
+  }
+
+  private async captureScreenHashes(
+    serial: string,
+    bounds: { left: number; top: number; right: number; bottom: number },
+    signal?: AbortSignal,
+  ): Promise<{ width: number; height: number; screenHash: string; regionHash?: string }> {
+    const png = await this.capturePng(serial, signal);
+    return computeScreenshotHashes(png.data, bounds);
   }
 
   async listDevices(signal?: AbortSignal): Promise<DeviceInfo[]> {
@@ -737,26 +926,14 @@ export class AdbClient implements PhoneAdbApi {
 
   async screenshot(serial: string | undefined, signal?: AbortSignal): Promise<ScreenshotResult> {
     const resolved = await this.resolveSerial(serial, signal);
-    const result = await this.run(['-s', resolved, 'exec-out', 'screencap', '-p'], signal, {
-      timeoutMs: Math.max(this.config.commandTimeoutMs, 30000),
-    });
-    if (result.exitCode !== 0) {
-      throw new AdbError('SCREENSHOT_FAILED', 'Failed to capture Android screenshot.', errorText(result));
-    }
-
-    const data = result.stdout;
-    const dimensions = parsePngDimensions(data);
-    if (!dimensions) {
-      throw new AdbError('SCREENSHOT_INVALID', 'ADB returned data that is not a valid PNG screenshot.', errorText(result));
-    }
-
-    const filePath = await this.saveEvidence(resolved, 'screenshot', 'png', data);
+    const png = await this.capturePng(resolved, signal);
+    const filePath = await this.saveEvidence(resolved, 'screenshot', 'png', png.data);
     return {
       serial: resolved,
       path: filePath,
-      width: dimensions.width,
-      height: dimensions.height,
-      bytes: data.length,
+      width: png.width,
+      height: png.height,
+      bytes: png.data.length,
       capturedAt: new Date().toISOString(),
     };
   }
@@ -818,8 +995,64 @@ export class AdbClient implements PhoneAdbApi {
     options: { exact?: boolean; index?: number } = {},
     signal?: AbortSignal,
   ): Promise<TapTextResult> {
-    const dump = await this.dumpUi(serial, signal);
-    const matches = findTextMatches(dump.nodes, text, options.exact ?? false);
+    const resolved = await this.resolveSerial(serial, signal);
+    const exact = options.exact ?? false;
+    const index = options.index ?? 0;
+    const cacheEnabled = this.config.tapTextCache;
+    const cacheKey = JSON.stringify([resolved, text, exact, index]);
+
+    if (cacheEnabled) {
+      const cache = await this.loadTapCache();
+      const cached = cache.get(cacheKey);
+      if (cached) {
+        const ageMs = Date.now() - Date.parse(cached.capturedAt);
+        if (!Number.isFinite(ageMs) || ageMs > this.config.tapTextCacheTtlMs) {
+          cache.delete(cacheKey);
+        } else if (cached.serial === resolved) {
+          try {
+            const app = await this.currentApp(resolved, signal);
+            const hashes = await this.captureScreenHashes(resolved, cached.target.bounds, signal);
+            if (
+              app.packageName === cached.packageName
+              && app.activity === cached.activity
+              && hashes.width === cached.screenWidth
+              && hashes.height === cached.screenHeight
+              && hashes.regionHash
+            ) {
+              const screenDistance = hammingDistanceHex(hashes.screenHash, cached.screenHash);
+              const regionDistance = hammingDistanceHex(hashes.regionHash, cached.regionHash);
+              if (screenDistance <= 16 && regionDistance <= 8) {
+                const tapped = await this.tap(resolved, cached.target.x, cached.target.y, signal);
+                return {
+                  ok: true,
+                  serial: resolved,
+                  text,
+                  matchedCount: 1,
+                  tapped: {
+                    x: tapped.x,
+                    y: tapped.y,
+                    matchedBy: cached.target.matchedBy,
+                    resourceId: cached.target.resourceId,
+                    className: cached.target.className,
+                    bounds: cached.target.bounds,
+                  },
+                  cache: {
+                    hit: true,
+                    score: screenDistance + regionDistance,
+                    ageMs,
+                  },
+                };
+              }
+            }
+          } catch {
+            // Cache validation is an optimization; fall through to a real UI dump.
+          }
+        }
+      }
+    }
+
+    const dump = await this.dumpUi(resolved, signal);
+    const matches = findTextMatches(dump.nodes, text, exact);
 
     if (matches.length === 0) {
       return {
@@ -835,7 +1068,6 @@ export class AdbClient implements PhoneAdbApi {
       };
     }
 
-    const index = options.index ?? 0;
     const chosen = matches[index];
     if (!chosen?.node.center || !chosen.node.bounds) {
       return {
@@ -851,12 +1083,68 @@ export class AdbClient implements PhoneAdbApi {
       };
     }
 
+    let cachePrep:
+      | {
+          packageName: string;
+          activity: string;
+          screenWidth: number;
+          screenHeight: number;
+          screenHash: string;
+          regionHash: string;
+        }
+      | undefined;
+    if (cacheEnabled) {
+      try {
+        const app = await this.currentApp(resolved, signal);
+        const hashes = await this.captureScreenHashes(resolved, chosen.node.bounds, signal);
+        if (hashes.regionHash) {
+          cachePrep = {
+            packageName: app.packageName,
+            activity: app.activity,
+            screenWidth: hashes.width,
+            screenHeight: hashes.height,
+            screenHash: hashes.screenHash,
+            regionHash: hashes.regionHash,
+          };
+        }
+      } catch {
+        // Never block a tap because cache preparation failed.
+      }
+    }
+
     const tapped = await this.tap(
       dump.serial,
       chosen.node.center.x,
       chosen.node.center.y,
       signal,
     );
+
+    if (cacheEnabled && cachePrep) {
+      await this.loadTapCache();
+      this.tapCache?.set(cacheKey, {
+        key: cacheKey,
+        serial: resolved,
+        text,
+        exact,
+        index,
+        packageName: cachePrep.packageName,
+        activity: cachePrep.activity,
+        target: {
+          x: tapped.x,
+          y: tapped.y,
+          matchedBy: chosen.matchedBy,
+          resourceId: chosen.node.resourceId,
+          className: chosen.node.className,
+          bounds: chosen.node.bounds,
+        },
+        screenWidth: cachePrep.screenWidth,
+        screenHeight: cachePrep.screenHeight,
+        screenHash: cachePrep.screenHash,
+        regionHash: cachePrep.regionHash,
+        capturedAt: new Date().toISOString(),
+      });
+      await this.saveTapCache();
+    }
 
     return {
       ok: true,
@@ -872,6 +1160,7 @@ export class AdbClient implements PhoneAdbApi {
         className: chosen.node.className,
         bounds: chosen.node.bounds,
       },
+      cache: { hit: false },
     };
   }
 

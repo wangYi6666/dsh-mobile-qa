@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const React = require('react');
     const inject = ['slots'];
-    const VERSION = '0.6.0';
+    const VERSION = '0.7.0';
 
     function section() {
       const colors = {

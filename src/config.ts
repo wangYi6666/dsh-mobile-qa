@@ -22,6 +22,10 @@ export interface Config {
   allowUnicodeViaAdbKeyboard: boolean;
   /** Package name of the ADBKeyboard-compatible IME. */
   adbKeyboardPackage: string;
+  /** Reuse verified tapText coordinates when the foreground page still looks the same. */
+  tapTextCache: boolean;
+  /** Maximum age of a cached tap target in milliseconds. */
+  tapTextCacheTtlMs: number;
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -34,6 +38,8 @@ export const Config: Schema<Config> = Schema.object({
   commandTimeoutMs: Schema.number().default(20000),
   allowUnicodeViaAdbKeyboard: Schema.boolean().default(false),
   adbKeyboardPackage: Schema.string().default('com.android.adbkeyboard'),
+  tapTextCache: Schema.boolean().default(true),
+  tapTextCacheTtlMs: Schema.number().default(1800000),
 });
 
 export interface ResolvedPhoneConfig {
@@ -46,6 +52,8 @@ export interface ResolvedPhoneConfig {
   commandTimeoutMs: number;
   allowUnicodeViaAdbKeyboard: boolean;
   adbKeyboardPackage: string;
+  tapTextCache: boolean;
+  tapTextCacheTtlMs: number;
 }
 
 export function resolveDataDir(config: Partial<Config> = {}): string {
@@ -99,5 +107,9 @@ export function resolveConfig(config: Partial<Config> = {}): ResolvedPhoneConfig
     commandTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 20000,
     allowUnicodeViaAdbKeyboard: config.allowUnicodeViaAdbKeyboard ?? false,
     adbKeyboardPackage: config.adbKeyboardPackage?.trim() || 'com.android.adbkeyboard',
+    tapTextCache: config.tapTextCache ?? true,
+    tapTextCacheTtlMs: Number.isFinite(config.tapTextCacheTtlMs) && (config.tapTextCacheTtlMs ?? 0) > 0
+      ? Number(config.tapTextCacheTtlMs)
+      : 1800000,
   };
 }

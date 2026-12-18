@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**，以及 **客户端快速开始设置页**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**、**Phase 2 运转引擎与探索录制**、**Phase 3 客户交付包与缺陷生命周期**、**Phase 4 包级性能采集**，并实现了 **需求导入、用例草稿生成、白盒覆盖率导入与白盒测试执行**、**客户端快速开始设置页**，以及 **带视觉校验的 tapText 操作缓存**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -11,7 +11,8 @@ Phase 3 客户交付包报告：[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md)
 Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)  
 需求导入与追踪报告：[docs/REQUIREMENTS_REPORT.md](docs/REQUIREMENTS_REPORT.md)  
 白盒覆盖率报告：[docs/WHITEBOX_REPORT.md](docs/WHITEBOX_REPORT.md)  
-客户端设置页报告：[docs/CLIENT_UI_REPORT.md](docs/CLIENT_UI_REPORT.md)
+客户端设置页报告：[docs/CLIENT_UI_REPORT.md](docs/CLIENT_UI_REPORT.md)  
+操作缓存报告：[docs/OPERATION_CACHE_REPORT.md](docs/OPERATION_CACHE_REPORT.md)
 
 ## 当前能力
 
@@ -45,7 +46,7 @@ Phase 4 性能采集报告：[docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
 
 - 客户端配对向导、任务中心和数据可视化页面；当前已提供静态快速开始设置区域。
 - AI 自行设计并补充完整测试用例集（当前已将探索操作录制为 YAML）。
-- 页面关系图、操作缓存、选择器沉淀和受控自愈。
+- 页面关系图、选择器沉淀和受控自愈（当前已实现带视觉校验的 `tapText` 操作缓存）。
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
 - BUG 状态转换规则校验、缺陷去重的人工审核流程和修复后自动回归关联。
 - 小程序内部 `wx.getPerformance`/自定义埋点（当前性能数据为 Android 包级，不是小程序级归因）。
@@ -114,6 +115,8 @@ dsh --profile ai-phone-qa-test --dump-config
     commandTimeoutMs: 20000
     allowUnicodeViaAdbKeyboard: false
     adbKeyboardPackage: 'com.android.adbkeyboard'
+    tapTextCache: true
+    tapTextCacheTtlMs: 1800000
 ```
 
 所有配置字段：
@@ -129,6 +132,8 @@ dsh --profile ai-phone-qa-test --dump-config
 | `commandTimeoutMs` | `20000` | 单次 ADB 命令超时时间 |
 | `allowUnicodeViaAdbKeyboard` | `false` | 是否允许通过 ADBKeyboard 输入中文/Unicode |
 | `adbKeyboardPackage` | `com.android.adbkeyboard` | ADBKeyboard 的包名 |
+| `tapTextCache` | `true` | 是否复用经过前景页面和截图指纹校验的 `tapText` 坐标 |
+| `tapTextCacheTtlMs` | `1800000` | 缓存最大年龄，默认 30 分钟 |
 
 ## 真机接入
 
@@ -380,6 +385,45 @@ Web GUI 的“设置”中新增 **AI 真机测试** 区域，显示：
 ```
 
 当前设置页是快速开始说明，尚未连接任务中心、配对向导或实时运行数据；这些功能需要后续接入 DSH 客户端数据 API。
+
+## 操作缓存与快速点击
+
+`phone_tap_text` 支持坐标缓存：
+
+1. 首次点击时通过 UI dump 找到目标，并同时记录当前包名/Activity、目标坐标、16×16 平均哈希（全屏 + 目标区域）。
+2. 再次点击同一文本目标时，先检查：
+   - 缓存未过期；
+   - 当前前台包名/Activity 与缓存一致；
+   - 截图分辨率一致；
+   - 全屏哈希距离不超过 16/256，目标区域哈希距离不超过 8/256。
+3. 全部通过后直接点击缓存坐标，不再执行 UI dump。
+4. 任一检查失败则回退到正常的 UI dump 查找，并在成功后更新缓存。
+
+缓存位置：
+
+```text
+<dataDir>/operation-cache.json
+```
+
+结果字段：
+
+```json
+{
+  "cache": {
+    "hit": true,
+    "score": 0,
+    "ageMs": 12345
+  }
+}
+```
+
+限制：
+
+- 这是基于视觉相似度的保守缓存，不是页面语义理解；动态页面可能因哈希变化而回退。
+- 如果目标文本位置发生变化但整体界面视觉相似度仍在阈值内，存在点击旧坐标的理论风险。
+- 缓存不跨设备共享；换设备、分辨率变化或 Activity 变化会失效。
+- 首次点击会额外进行一次截图和当前应用读取以写入缓存，因此首次可能更慢。
+- 可通过 `tapTextCache=false` 完全关闭。
 
 ## 白盒覆盖率与测试执行
 
@@ -669,3 +713,4 @@ pnpm exec tsx scripts/import-requirements.ts  # 导入示例需求文件
 - `v0.5.0`：新增白盒覆盖率快照导入和交付包覆盖率报告/数据工作簿。
 - `v0.5.1`：新增项目测试脚本执行、白盒运行持久化和成功后自动导入覆盖率。
 - `v0.6.0`：新增 Web 客户端设置页入口和快速开始说明。
+- `v0.7.0`：新增带前景应用与截图指纹校验的 `tapText` 操作缓存。
