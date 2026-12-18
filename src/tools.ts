@@ -1,7 +1,9 @@
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools';
 import type { PhoneAdbApi } from './adb.js';
+import type { CaseStep } from './cases.js';
 import { isAbortError, toToolError } from './errors.js';
-import type { UiNode } from './ui-xml.js';
+import type { StepRecorder } from './recorder.js';
+import { findTextMatches, type UiNode } from './ui-xml.js';
 
 const errorSchema = {
   type: 'object',
@@ -127,7 +129,34 @@ function validateActivity(activity: string): void {
   }
 }
 
-export function createPhoneTools(adb: PhoneAdbApi) {
+const STEP_DEFAULTS = { retry: 0, retryDelayMs: 250 } as const;
+
+function createAbortError(): Error {
+  const error = new Error('The operation was aborted.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    let timer: NodeJS.Timeout;
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export function createPhoneTools(adb: PhoneAdbApi, recorder?: StepRecorder) {
   return [
     defineTool({
       name: 'phone_health_check',
@@ -425,6 +454,7 @@ export function createPhoneTools(adb: PhoneAdbApi) {
         requireNonNegativeInteger(args.y, 'y');
         try {
           const result = await adb.tap(args.serial, args.x, args.y, exec.signal);
+          recorder?.record({ ...STEP_DEFAULTS, action: 'tap', x: args.x, y: args.y });
           return { ok: true, ...result };
         } catch (error) {
           if (isAbortError(error)) throw error;
@@ -472,12 +502,22 @@ export function createPhoneTools(adb: PhoneAdbApi) {
         if (!args.text.trim()) throw new ToolArgsError(['text must not be empty.']);
         if (args.index !== undefined) requireNonNegativeInteger(args.index, 'index');
         try {
-          return await adb.tapText(
+          const result = await adb.tapText(
             args.serial,
             args.text,
             { exact: args.exact ?? false, ...(args.index !== undefined ? { index: args.index } : {}) },
             exec.signal,
           );
+          if (result.ok) {
+            recorder?.record({
+              ...STEP_DEFAULTS,
+              action: 'tapText',
+              text: args.text,
+              ...(args.exact !== undefined ? { exact: args.exact } : {}),
+              ...(args.index !== undefined ? { index: args.index } : {}),
+            });
+          }
+          return result;
         } catch (error) {
           if (isAbortError(error)) throw error;
           return { ok: false, error: toToolError(error) };
@@ -531,6 +571,15 @@ export function createPhoneTools(adb: PhoneAdbApi) {
             { x1: args.x1, y1: args.y1, x2: args.x2, y2: args.y2, durationMs },
             exec.signal,
           );
+          recorder?.record({
+            ...STEP_DEFAULTS,
+            action: 'swipe',
+            x1: args.x1,
+            y1: args.y1,
+            x2: args.x2,
+            y2: args.y2,
+            durationMs,
+          });
           return { ok: true, ...result };
         } catch (error) {
           if (isAbortError(error)) throw error;
@@ -564,6 +613,7 @@ export function createPhoneTools(adb: PhoneAdbApi) {
         if (!args.text.length) throw new ToolArgsError(['text must not be empty.']);
         try {
           const result = await adb.inputText(args.serial, args.text, exec.signal);
+          recorder?.record({ ...STEP_DEFAULTS, action: 'inputText', text: args.text });
           return { ok: true, ...result };
         } catch (error) {
           if (isAbortError(error)) throw error;
@@ -596,6 +646,7 @@ export function createPhoneTools(adb: PhoneAdbApi) {
         if (!args.key.trim()) throw new ToolArgsError(['key must not be empty.']);
         try {
           const result = await adb.keyEvent(args.serial, args.key, exec.signal);
+          recorder?.record({ ...STEP_DEFAULTS, action: 'keyEvent', key: args.key });
           return { ok: true, ...result };
         } catch (error) {
           if (isAbortError(error)) throw error;
@@ -631,6 +682,12 @@ export function createPhoneTools(adb: PhoneAdbApi) {
         if (args.activity) validateActivity(args.activity);
         try {
           const result = await adb.startApp(args.serial, args.packageName, args.activity, exec.signal);
+          recorder?.record({
+            ...STEP_DEFAULTS,
+            action: 'startApp',
+            packageName: args.packageName,
+            ...(args.activity ? { activity: args.activity } : {}),
+          });
           const { activity, ...rest } = result;
           return { ok: true, ...rest, ...(activity === null ? {} : { activity }) };
         } catch (error) {
@@ -698,6 +755,205 @@ export function createPhoneTools(adb: PhoneAdbApi) {
         try {
           const result = await adb.collectLogcat(args.serial, lines, exec.signal);
           return { ok: true, ...result };
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          return { ok: false, error: toToolError(error) };
+        }
+      },
+    }),
+
+    defineTool({
+      name: 'phone_assert_text',
+      description: 'Wait until visible text/content-description appears, or fail after a timeout. When a case draft is recording, the successful assertion is appended to the draft.',
+      parameters: {
+        text: { type: 'string', required: true, description: 'Visible text or content-description to assert.' },
+        exact: { type: 'boolean', description: 'Require an exact match. Defaults to false.' },
+        timeoutMs: { type: 'integer', description: 'How long to poll in milliseconds. Defaults to 5000.' },
+        pollMs: { type: 'integer', description: 'Polling interval in milliseconds. Defaults to 300.' },
+        serial: serialParameter,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ...baseOutput,
+            serial: { type: 'string' },
+            text: { type: 'string' },
+            matchedCount: { type: 'number' },
+            polls: { type: 'number' },
+            xmlPath: { type: 'string' },
+          },
+        },
+        render: renderResult,
+      },
+      async execute(args, exec) {
+        if (!args.text.trim()) throw new ToolArgsError(['text must not be empty.']);
+        const timeoutMs = args.timeoutMs ?? 5000;
+        const pollMs = args.pollMs ?? 300;
+        requirePositiveInteger(timeoutMs, 'timeoutMs');
+        if (!Number.isInteger(pollMs) || pollMs < 50 || pollMs > 5000) {
+          throw new ToolArgsError(['pollMs must be an integer between 50 and 5000.']);
+        }
+        try {
+          const serial = await adb.resolveSerial(args.serial, exec.signal);
+          const deadline = Date.now() + timeoutMs;
+          let polls = 0;
+          let xmlPath = '';
+          for (;;) {
+            if (exec.signal.aborted) throw createAbortError();
+            const dump = await adb.dumpUi(serial, exec.signal);
+            polls += 1;
+            xmlPath = dump.xmlPath;
+            const matches = findTextMatches(dump.nodes, args.text, args.exact ?? false);
+            if (matches.length > 0) {
+              recorder?.record({
+                ...STEP_DEFAULTS,
+                action: 'assertText',
+                text: args.text,
+                exact: args.exact ?? false,
+                timeoutMs,
+                pollMs,
+              });
+              return {
+                ok: true,
+                serial,
+                text: args.text,
+                matchedCount: matches.length,
+                polls,
+                xmlPath: dump.xmlPath,
+              };
+            }
+            if (Date.now() >= deadline) {
+              return {
+                ok: false,
+                serial,
+                text: args.text,
+                matchedCount: 0,
+                polls,
+                xmlPath,
+                error: {
+                  code: 'TEXT_NOT_FOUND',
+                  message: `Text "${args.text}" was not found within ${timeoutMs}ms.`,
+                  details: `Polls: ${polls}. Last UI dump: ${xmlPath}`,
+                },
+              };
+            }
+            await delay(pollMs, exec.signal);
+          }
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          return { ok: false, error: toToolError(error) };
+        }
+      },
+    }),
+
+    defineTool({
+      name: 'phone_assert_app',
+      description: 'Wait until the specified package is the foreground Android app, or fail after a timeout. When a case draft is recording, the successful assertion is appended to the draft.',
+      parameters: {
+        packageName: { type: 'string', required: true, description: 'Expected foreground Android package name.' },
+        timeoutMs: { type: 'integer', description: 'How long to poll in milliseconds. Defaults to 5000.' },
+        pollMs: { type: 'integer', description: 'Polling interval in milliseconds. Defaults to 300.' },
+        serial: serialParameter,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ...baseOutput,
+            serial: { type: 'string' },
+            packageName: { type: 'string' },
+            activity: { type: 'string' },
+            component: { type: 'string' },
+            polls: { type: 'number' },
+          },
+        },
+        render: renderResult,
+      },
+      async execute(args, exec) {
+        validatePackageName(args.packageName);
+        const timeoutMs = args.timeoutMs ?? 5000;
+        const pollMs = args.pollMs ?? 300;
+        requirePositiveInteger(timeoutMs, 'timeoutMs');
+        if (!Number.isInteger(pollMs) || pollMs < 50 || pollMs > 5000) {
+          throw new ToolArgsError(['pollMs must be an integer between 50 and 5000.']);
+        }
+        try {
+          const serial = await adb.resolveSerial(args.serial, exec.signal);
+          const deadline = Date.now() + timeoutMs;
+          let polls = 0;
+          let lastComponent = '';
+          for (;;) {
+            if (exec.signal.aborted) throw createAbortError();
+            const current = await adb.currentApp(serial, exec.signal);
+            polls += 1;
+            lastComponent = current.component;
+            if (current.packageName === args.packageName) {
+              recorder?.record({
+                ...STEP_DEFAULTS,
+                action: 'assertApp',
+                packageName: args.packageName,
+                timeoutMs,
+                pollMs,
+              });
+              return {
+                ok: true,
+                serial,
+                packageName: current.packageName,
+                activity: current.activity,
+                component: current.component,
+                polls,
+              };
+            }
+            if (Date.now() >= deadline) {
+              return {
+                ok: false,
+                serial,
+                packageName: args.packageName,
+                polls,
+                error: {
+                  code: 'APP_NOT_FOREGROUND',
+                  message: `App ${args.packageName} was not in the foreground within ${timeoutMs}ms.`,
+                  details: `Last observed activity: ${lastComponent}`,
+                },
+              };
+            }
+            await delay(pollMs, exec.signal);
+          }
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          return { ok: false, error: toToolError(error) };
+        }
+      },
+    }),
+
+    defineTool({
+      name: 'phone_wait',
+      description: 'Wait for a number of milliseconds. When a case draft is recording, this is appended as a sleep step.',
+      parameters: {
+        ms: { type: 'integer', required: true, description: 'Wait duration in milliseconds, 0..120000.' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ...baseOutput,
+            ms: { type: 'number' },
+          },
+        },
+        render: renderResult,
+      },
+      async execute(args, exec) {
+        if (!Number.isInteger(args.ms) || args.ms < 0 || args.ms > 120000) {
+          throw new ToolArgsError(['ms must be an integer between 0 and 120000.']);
+        }
+        try {
+          await delay(args.ms, exec.signal);
+          recorder?.record({ ...STEP_DEFAULTS, action: 'sleep', ms: args.ms });
+          return { ok: true, ms: args.ms };
         } catch (error) {
           if (isAbortError(error)) throw error;
           return { ok: false, error: toToolError(error) };

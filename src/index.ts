@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { AdbClient } from './adb.js';
 import { Config, resolveConfig } from './config.js';
+import { CaseRecorder } from './recorder.js';
+import { createRecorderTools } from './recorder-tools.js';
 import { createRunTools } from './run-tools.js';
 import { RunService } from './runner.js';
 import { createPhoneTools } from './tools.js';
@@ -18,12 +20,19 @@ export { parseCaseYaml, loadCaseFile, resolveCasePath, resolveCaseVariables, cas
 export { RunStore } from './store.js';
 export { RunService, TestRunner } from './runner.js';
 export { createRunTools } from './run-tools.js';
+export { CaseRecorder, type StepRecorder } from './recorder.js';
+export { createRecorderTools } from './recorder-tools.js';
 
 export function apply(ctx: Context, config: Config) {
   const resolvedConfig = resolveConfig(config);
   const adb = new AdbClient(resolvedConfig);
   const runService = new RunService(adb, resolvedConfig);
-  const tools = [...createPhoneTools(adb), ...createRunTools(runService)];
+  const recorder = new CaseRecorder(resolvedConfig.casesDir);
+  const tools = [
+    ...createPhoneTools(adb, recorder),
+    ...createRecorderTools(recorder),
+    ...createRunTools(runService),
+  ];
 
   for (const tool of tools) {
     ctx.tools.register(tool);

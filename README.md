@@ -1,6 +1,6 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**，并推进了 **Phase 2：YAML 测试用例、SQLite 运行持久化、顺序执行引擎、后台运行和运行查询**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**，并推进了 **Phase 2：YAML 测试用例、SQLite 运行持久化、顺序执行引擎、后台运行、运行查询，以及探索录制自动生成 YAML 用例**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
@@ -26,18 +26,20 @@ Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)
 - 步骤重试、失败截图/UI/logcat 自动取证。
 - SQLite（sql.js/WASM）持久化 Run、步骤结果和证据。
 - 前台同步运行、后台运行、运行状态查询、运行列表和取消请求。
+- 探索录制：调用 `phone_case_draft_start` 后，成功的手机操作和断言会自动追加到草稿，`phone_case_draft_finish` 可校验并生成 YAML 用例。
+- 录制草稿强制要求至少一个文本/应用断言，避免生成没有预期结果的用例。
 
-已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取、logcat 采集，以及第一条 YAML 用例 `TC-CALC-001`（7×8=56）完整通过（9 步、约 17 秒）。
+已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取、logcat 采集，第一条 YAML 用例 `TC-CALC-001`（7×8=56）完整通过（9 步、约 17 秒）；录制探索生成的 `TC-REC-CALC-001` 也通过该用例文件重新执行成功（9 步）。
 
 ## 尚未包含
 
 当前已完成无界面核心和首版运行引擎，以下仍属于后续阶段：
 
 - 客户端设置页、安装向导、任务中心和可视化页面。
-- AI 自主探索后自动生成 YAML 用例并写入用例库。
+- AI 自行设计并补充完整测试用例集（当前已将探索操作录制为 YAML）。
 - 页面关系图、操作缓存、选择器沉淀和受控自愈。
 - 后台运行断点恢复、暂停/继续的完整协作式状态机。
-- BUG 生命周期、测试用例自动生成、Excel/Word 客户交付包。
+- BUG 生命周期、客户交付用测试用例文档、Excel/Word 客户交付包。
 - 性能采集、白盒覆盖率、iOS/Mac 节点、多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
 
@@ -169,6 +171,18 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_start_app` | 启动应用 |
 | `phone_current_app` | 获取当前前台应用和 Activity |
 | `phone_collect_logcat` | 采集并保存 logcat |
+| `phone_assert_text` | 轮询等待文本出现；录制时写入 assertText |
+| `phone_assert_app` | 轮询等待前台应用；录制时写入 assertApp |
+| `phone_wait` | 等待指定毫秒；录制时写入 sleep |
+
+探索录制工具：
+
+| 工具 | 用途 |
+|---|---|
+| `phone_case_draft_start` | 开始录制探索过程，设置用例 ID、名称、标签和前置条件 |
+| `phone_case_draft_status` | 查看当前草稿、步骤数和断言数 |
+| `phone_case_draft_finish` | 校验并保存 YAML 用例，默认要求至少一个断言 |
+| `phone_case_draft_cancel` | 放弃当前草稿 |
 
 除 `phone_health_check`、`phone_list_devices`、`phone_discover_services` 外，设备类工具都接受可选的 `serial` 参数。
 
@@ -246,6 +260,48 @@ steps:
 
 步骤通用字段：`description`、`timeoutMs`、`retry`、`retryDelayMs`。
 
+## 探索录制自动生成 YAML
+
+使用方式：
+
+```text
+1. phone_case_draft_start({ id, name, tags, preconditions })
+2. phone_start_app / phone_tap_text / phone_input_text / phone_swipe ...
+3. phone_assert_app / phone_assert_text 记录并验证预期结果
+4. phone_case_draft_finish({ casePath?, overwrite? })
+```
+
+录制期间，以下工具成功执行后会自动追加到草稿：
+
+- `phone_start_app`
+- `phone_tap`
+- `phone_tap_text`
+- `phone_swipe`
+- `phone_input_text`
+- `phone_keyevent`
+- `phone_wait`
+- `phone_assert_text`
+- `phone_assert_app`
+
+不会记录以下观察/环境类工具：健康检查、设备列表、截图、UI dump、当前应用读取、logcat 等。
+
+默认要求草稿中至少有一个 `assertText` 或 `assertApp`，否则 `phone_case_draft_finish` 返回 `DRAFT_NO_ASSERTIONS`。确实需要保存无断言草稿时，必须显式传入 `allowNoAssertions=true`。
+
+示例：
+
+```powershell
+pnpm exec tsx scripts/record-case.ts
+```
+
+该脚本使用真实工具调用完成一次计算器探索，并生成 [cases/generated/calculator-from-recording.yaml](cases/generated/calculator-from-recording.yaml)。生成的用例已再用 `scripts/run-case.ts` 执行验证通过。
+
+限制：
+
+- 当前每个插件进程同时只支持一个活动草稿。
+- 录制时记录成功操作，失败操作不会进入草稿。
+- 操作之间的等待需要 AI 主动使用 `phone_wait` 或通过 `assertText`/`assertApp` 轮询；不会自动推断 AI 的思考时间。
+- 输入文本会作为本地测试数据写入 YAML；不要把真实密码放入录制草稿。
+
 ## 证据保存
 
 默认保存到 `dataDir/evidence/<日期>/<设备序列号>/`：
@@ -267,6 +323,7 @@ pnpm exec tsx scripts/verify-tap.ts        # tapText 计算 7×8=56、滑动、H
 pnpm exec tsx scripts/verify-input.ts      # 设置搜索框输入 WLAN
 pnpm exec tsx scripts/probe-settings.ts    # 查看设置页 UI 元素
 pnpm exec tsx scripts/run-case.ts          # 执行 cases/calculator-7x8.yaml 并写入 SQLite
+pnpm exec tsx scripts/record-case.ts       # 真实探索录制并生成 YAML 用例
 ```
 
 这些脚本默认使用 `.tools/platform-tools/adb`；通过环境变量 `ADB_PATH`、`DEVICE`、`ADB_TIMEOUT_MS` 可以覆盖。
@@ -284,3 +341,4 @@ pnpm exec tsx scripts/run-case.ts          # 执行 cases/calculator-7x8.yaml �
 
 - `v0.1.0`：Phase 1 核心实现，Android ADB 工具层、证据目录、配置、自动化测试和真机验证。
 - `v0.2.0`：Phase 2 首版，YAML 用例模型与校验、SQLite 运行持久化、顺序执行引擎、重试、断言、失败取证、后台运行和运行查询工具。
+- `v0.2.1`：新增探索草稿录制、自动追加成功操作和断言、生成并保存 YAML 用例，以及独立断言/等待工具。

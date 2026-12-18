@@ -1,7 +1,7 @@
 # Phase 2 进展报告
 
 日期：2026-12-18  
-版本：`dsh-plugin-ai-phone-qa@0.2.0`
+版本：`dsh-plugin-ai-phone-qa@0.2.1`
 
 ## 本阶段已完成
 
@@ -40,7 +40,7 @@
 
 ### 4. 运行工具
 
-新增 6 个工具：
+新增 6 个运行工具：
 
 - `phone_validate_case`
 - `phone_run_case`
@@ -49,9 +49,33 @@
 - `phone_list_runs`
 - `phone_cancel_run`
 
-插件工具总数由 16 个增加到 22 个。
+### 5. 探索录制与用例自动生成
 
-### 5. 配置
+新增：
+
+- `src/recorder.ts`：`CaseRecorder` 草稿录制器。
+- `src/recorder-tools.ts`：草稿开始、状态、完成、取消工具。
+- `phone_assert_text`、`phone_assert_app`、`phone_wait` 工具。
+- 成功的低层手机操作会自动追加到当前草稿。
+- 草稿结束时使用 Zod 校验，并写出 YAML。
+- 默认要求至少一个断言；无断言保存必须显式传入 `allowNoAssertions=true`。
+- 默认不覆盖已有文件，需显式 `overwrite=true`。
+- 默认一个插件进程只允许一个活动草稿。
+- 输入文本会作为测试数据写入 YAML，文档中已提示不要用于真实密码。
+
+新增工具：
+
+- `phone_assert_text`：等待文本出现，并可在录制时记录 assertText。
+- `phone_assert_app`：等待前台应用，并可在录制时记录 assertApp。
+- `phone_wait`：等待毫秒并记录 sleep。
+- `phone_case_draft_start`
+- `phone_case_draft_status`
+- `phone_case_draft_finish`
+- `phone_case_draft_cancel`
+
+插件工具总数由 16 个增加到 **29 个**。
+
+### 6. 配置
 
 新增 `casesDir` 配置项：
 
@@ -62,8 +86,8 @@
 ## 自动化测试
 
 ```text
-Test Files  7 passed (7)
-Tests       32 passed (32)
+Test Files  8 passed (8)
+Tests       35 passed (35)
 ```
 
 新增覆盖：
@@ -72,7 +96,9 @@ Tests       32 passed (32)
 - SQLite 写入、查询、重新打开、运行中断标记、列表限制。
 - 顺序执行、步骤重试、失败取证、后台取消、设备占用拒绝。
 - 运行工具的参数校验和错误路径。
-- 插件 apply() 注册 22 个工具及 schema 编译。
+- 草稿录制、断言要求、YAML 生成、拒绝覆盖、取消状态。
+- 低层工具成功操作/断言自动进入草稿。
+- 插件 apply() 注册 29 个工具及 schema 编译。
 
 ## 真机验证
 
@@ -106,6 +132,28 @@ Tests       32 passed (32)
 
 首版 `tapText` 每次约 2.6～2.8 秒，瓶颈是 Android `uiautomator dump`。这验证了分层识别的重要性：后续加入 OCR、本地定位和操作缓存后，稳定回归应减少 UI dump 次数。
 
+### 探索录制用例验证
+
+真实执行 `scripts/record-case.ts`，通过低层工具录制计算器探索：
+
+- 草稿阶段记录 9 步、2 个断言。
+- 生成用例：`cases/generated/calculator-from-recording.yaml`。
+- 用例 ID：`TC-REC-CALC-001`。
+- 生成文件已用 `parseCaseYaml` 重新读取验证结构。
+- 该生成用例随后由 Runner 重新执行：Run `run-1797597864060-cf49cbc7`，状态 `passed`，9/9 步通过。
+
+这验证了以下链路成立：
+
+```text
+低层手机工具调用 + 录制草稿
+        ↓
+自动生成 YAML 用例
+        ↓
+Runner 读取并执行该用例
+        ↓
+SQLite Run + 截图/UI 证据
+```
+
 ## 运行方式
 
 ```powershell
@@ -122,13 +170,13 @@ pnpm exec tsx scripts/run-case.ts path\to\case.yaml
 
 Phase 2 仍有以下工作：
 
-- AI 自主探索后自动生成 YAML 用例并写入用例库。
+- AI 自行设计并补充完整测试用例集（当前已可通过录制生成探索用例）。
 - 页面关系图与覆盖率分母。
 - 操作缓存、选择器沉淀和受控自愈。
 - 后台运行的暂停/继续（当前支持取消）。
 - 运行断点恢复（当前重启后标记中断）。
 - 客户端任务中心 UI。
-- Phase 3 测试用例批量生成与客户交付包。
+- Phase 3 测试用例库管理、BUG 清单和客户交付包。
 
 ## 下一步
 
@@ -136,6 +184,8 @@ Phase 2 仍有以下工作：
 
 1. 增加 OCR/本地文本定位，减少 `tapText` 的 UI dump 耗时。
 2. 实现操作缓存和选择器保存，让成熟用例在无 UI 树时也能快速定位。
-3. 实现“探索轨迹 → YAML 用例”的自动转换。
-4. 实现客户端任务中心和用例/运行页面。
-5. 进入 Phase 3：测试用例库、BUG 清单和 Excel/Word 客户交付包。
+3. 实现客户端任务中心和用例/运行页面。
+4. 进入 Phase 3：测试用例库、BUG 清单和 Excel/Word 客户交付包。
+   - 基于录制/运行数据整理标准测试用例。
+   - 自动补充边界、异常和回归用例。
+   - 生成客户交付用 Excel/Word 文档。
