@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import { parseCaseYaml, resolveCaseVariables } from '../src/cases.js';
+
+const yamlCase = `
+id: TC-CALC-001
+name: 计算 7 乘 8
+description: 验证计算器基础运算
+priority: P2
+type: smoke
+tags: [calculator, smoke]
+variables:
+  first: "7"
+  second: "8"
+  expected: "= 56"
+preconditions:
+  - 计算器已安装
+steps:
+  - action: startApp
+    packageName: com.miui.calculator
+    retry: 1
+  - action: tapText
+    text: "清除"
+    exact: true
+    retry: 2
+  - action: tapText
+    text: "\${first}"
+    exact: true
+  - action: tapText
+    text: "乘"
+    exact: true
+  - action: tapText
+    text: "\${second}"
+    exact: true
+  - action: tapText
+    text: "等于"
+    exact: true
+  - action: assertText
+    text: "\${expected}"
+    exact: true
+    timeoutMs: 5000
+`;
+
+describe('YAML test cases', () => {
+  it('parses a case and applies defaults', () => {
+    const testCase = parseCaseYaml(yamlCase);
+
+    expect(testCase.id).toBe('TC-CALC-001');
+    expect(testCase.priority).toBe('P2');
+    expect(testCase.type).toBe('smoke');
+    expect(testCase.steps).toHaveLength(7);
+    expect(testCase.steps[0]).toMatchObject({
+      action: 'startApp',
+      packageName: 'com.miui.calculator',
+      retry: 1,
+      retryDelayMs: 250,
+    });
+    expect(testCase.steps[6]).toMatchObject({
+      action: 'assertText',
+      text: '${expected}',
+      timeoutMs: 5000,
+      pollMs: 300,
+    });
+  });
+
+  it('interpolates variables in step fields', () => {
+    const testCase = parseCaseYaml(yamlCase);
+    const resolved = resolveCaseVariables(testCase);
+
+    expect(resolved.steps[2]).toMatchObject({ action: 'tapText', text: '7' });
+    expect(resolved.steps[4]).toMatchObject({ action: 'tapText', text: '8' });
+    expect(resolved.steps[6]).toMatchObject({ action: 'assertText', text: '= 56' });
+  });
+
+  it('fails on unknown variables and invalid actions', () => {
+    const unknownVar = yamlCase.replace('expected: "= 56"', 'other: "= 56"');
+    const parsed = parseCaseYaml(unknownVar);
+    expect(() => resolveCaseVariables(parsed)).toThrow(/expected/);
+
+    expect(() =>
+      parseCaseYaml(`
+id: TC-BAD
+name: bad
+steps:
+  - action: unknownAction
+`),
+    ).toThrow(/invalid|validation/i);
+  });
+
+  it('rejects missing required fields and malformed package names', () => {
+    expect(() => parseCaseYaml('id: TC-EMPTY\nname: empty\nsteps: []\n')).toThrow(/validation/i);
+    expect(() =>
+      parseCaseYaml(`
+id: TC-BAD-PKG
+name: bad package
+steps:
+  - action: startApp
+    packageName: not a package
+`),
+    ).toThrow(/validation/i);
+  });
+});

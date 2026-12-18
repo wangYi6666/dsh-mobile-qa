@@ -10,6 +10,8 @@ export interface Config {
   defaultDevice: string;
   /** Directory for screenshots, UI dumps, logs and plugin temporary files. */
   dataDir: string;
+  /** Directory searched for YAML test cases. Empty means <dataDir>/cases. */
+  casesDir: string;
   /** Timeout applied to each adb command. */
   commandTimeoutMs: number;
   /** Enable Unicode text input through ADBKeyboard when it is the active IME. */
@@ -22,6 +24,7 @@ export const Config: Schema<Config> = Schema.object({
   adbPath: Schema.string().default(''),
   defaultDevice: Schema.string().default(''),
   dataDir: Schema.string().default(''),
+  casesDir: Schema.string().default(''),
   commandTimeoutMs: Schema.number().default(20000),
   allowUnicodeViaAdbKeyboard: Schema.boolean().default(false),
   adbKeyboardPackage: Schema.string().default('com.android.adbkeyboard'),
@@ -31,6 +34,7 @@ export interface ResolvedPhoneConfig {
   adbPath: string;
   defaultDevice: string;
   dataDir: string;
+  casesDir: string;
   commandTimeoutMs: number;
   allowUnicodeViaAdbKeyboard: boolean;
   adbKeyboardPackage: string;
@@ -77,6 +81,7 @@ export function resolveConfig(config: Partial<Config> = {}): ResolvedPhoneConfig
     adbPath: resolveAdbPath(config, dataDir),
     defaultDevice: config.defaultDevice?.trim() ?? '',
     dataDir,
+    casesDir: config.casesDir?.trim() ? path.resolve(config.casesDir) : path.join(dataDir, 'cases'),
     commandTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 20000,
     allowUnicodeViaAdbKeyboard: config.allowUnicodeViaAdbKeyboard ?? false,
     adbKeyboardPackage: config.adbKeyboardPackage?.trim() || 'com.android.adbkeyboard',

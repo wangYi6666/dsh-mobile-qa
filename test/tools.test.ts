@@ -159,18 +159,22 @@ describe('phone tool registration', () => {
   it('registers all Phase 1 phone tools through the plugin apply()', () => {
     const tools: unknown[] = [];
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ai-phone-qa-test-'));
-    const ctx = { tools: { register: (tool: unknown) => tools.push(tool) } };
+    const ctx = {
+      tools: { register: (tool: unknown) => tools.push(tool) },
+      effect: (register: () => () => void) => register(),
+    };
 
     apply(ctx as never, {
       adbPath: 'adb',
       defaultDevice: '',
       dataDir,
+      casesDir: '',
       commandTimeoutMs: 1000,
       allowUnicodeViaAdbKeyboard: false,
       adbKeyboardPackage: 'com.android.adbkeyboard',
     });
 
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(22);
     for (const tool of tools) {
       expect((tool as { name: string }).name).toMatch(/^phone_/);
     }

@@ -4,15 +4,22 @@ export interface ToolError {
   details?: string;
 }
 
-export class AdbError extends Error {
+export class PluginError extends Error {
   readonly code: string;
   readonly details?: string;
 
   constructor(code: string, message: string, details?: string) {
     super(message);
-    this.name = 'AdbError';
+    this.name = 'PluginError';
     this.code = code;
     this.details = details;
+  }
+}
+
+export class AdbError extends PluginError {
+  constructor(code: string, message: string, details?: string) {
+    super(code, message, details);
+    this.name = 'AdbError';
   }
 }
 
@@ -31,7 +38,7 @@ export function isAbortError(error: unknown): boolean {
 }
 
 export function toToolError(error: unknown): ToolError {
-  if (error instanceof AdbError) {
+  if (error instanceof PluginError) {
     return {
       code: error.code,
       message: error.message,

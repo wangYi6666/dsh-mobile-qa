@@ -1,11 +1,12 @@
 # dsh-plugin-ai-phone-qa
 
-DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库处于 **Phase 1：插件骨架、Android ADB 设备控制、证据保存和真机验证**。
+DeepSeek Harness（DSH）的 AI 真机测试插件。当前仓库已完成 **Phase 1 核心**，并推进了 **Phase 2：YAML 测试用例、SQLite 运行持久化、顺序执行引擎、后台运行和运行查询**。
 
 插件包名：`dsh-plugin-ai-phone-qa`  
 Cordis 插件 id：`ai-phone-qa`  
 完整开发计划：[docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)  
-Phase 1 实现与真机验证报告：[docs/PHASE1_REPORT.md](docs/PHASE1_REPORT.md)
+Phase 1 实现与真机验证报告：[docs/PHASE1_REPORT.md](docs/PHASE1_REPORT.md)  
+Phase 2 进展报告：[docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)
 
 ## 当前能力
 
@@ -20,16 +21,22 @@ Phase 1 实现与真机验证报告：[docs/PHASE1_REPORT.md](docs/PHASE1_REPORT
 - 滑动、按键、ASCII 文本输入。
 - 启动应用，读取当前前台应用和 Activity。
 - 采集最近 logcat 并保存为日志证据。
+- YAML 测试用例解析和 Zod 校验，支持变量插值。
+- 顺序执行动作：启动应用、点击、文本点击、滑动、输入、按键、等待、文本断言、前台应用断言、截图。
+- 步骤重试、失败截图/UI/logcat 自动取证。
+- SQLite（sql.js/WASM）持久化 Run、步骤结果和证据。
+- 前台同步运行、后台运行、运行状态查询、运行列表和取消请求。
 
-已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取和 logcat 采集。
+已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上通过 WiFi 真机验证：设备信息、截图、UI 层级、`phone_tap_text`、滑动、按键、文本输入、应用启动、当前应用读取、logcat 采集，以及第一条 YAML 用例 `TC-CALC-001`（7×8=56）完整通过（9 步、约 17 秒）。
 
 ## 尚未包含
 
-Phase 1 目前提供的是无界面核心与工具层，以下仍属于后续阶段：
+当前已完成无界面核心和首版运行引擎，以下仍属于后续阶段：
 
-- 客户端设置页、安装向导和设备管理可视化页面。
-- 持久化测试运行（Run）和长任务后台 Runner。
-- 测试用例模型、执行状态机、断言、操作缓存和受控自愈。
+- 客户端设置页、安装向导、任务中心和可视化页面。
+- AI 自主探索后自动生成 YAML 用例并写入用例库。
+- 页面关系图、操作缓存、选择器沉淀和受控自愈。
+- 后台运行断点恢复、暂停/继续的完整协作式状态机。
 - BUG 生命周期、测试用例自动生成、Excel/Word 客户交付包。
 - 性能采集、白盒覆盖率、iOS/Mac 节点、多设备。
 - 真机视频录制（当前提供截图、UI XML 和 logcat）。
@@ -88,6 +95,7 @@ dsh --profile ai-phone-qa-test --dump-config
     adbPath: 'D:\ai-phone-qa\.tools\platform-tools\adb.exe'
     defaultDevice: ''
     dataDir: 'D:\ai-phone-qa\data'
+    casesDir: 'D:\ai-phone-qa\cases'
     commandTimeoutMs: 20000
     allowUnicodeViaAdbKeyboard: false
     adbKeyboardPackage: 'com.android.adbkeyboard'
@@ -99,7 +107,8 @@ dsh --profile ai-phone-qa-test --dump-config
 |---|---|---|
 | `adbPath` | 空 | ADB 可执行文件路径；为空时依次查找插件数据目录、Android SDK 环境变量和 PATH |
 | `defaultDevice` | 空 | 工具未传入 `serial` 时使用的设备序列号 |
-| `dataDir` | `~/.ai-phone-qa` | 截图、UI XML、日志、临时文件和数据目录 |
+| `dataDir` | `~/.ai-phone-qa` | 截图、UI XML、日志、临时文件、运行数据库和默认用例目录 |
+| `casesDir` | `<dataDir>/cases` | YAML 测试用例目录；不传绝对 `casePath` 时按此目录解析 |
 | `commandTimeoutMs` | `20000` | 单次 ADB 命令超时时间 |
 | `allowUnicodeViaAdbKeyboard` | `false` | 是否允许通过 ADBKeyboard 输入中文/Unicode |
 | `adbKeyboardPackage` | `com.android.adbkeyboard` | ADBKeyboard 的包名 |
@@ -163,6 +172,80 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 
 除 `phone_health_check`、`phone_list_devices`、`phone_discover_services` 外，设备类工具都接受可选的 `serial` 参数。
 
+运行测试用例工具：
+
+| 工具 | 用途 |
+|---|---|
+| `phone_validate_case` | 加载并校验 YAML 用例，返回解析摘要和解析后的路径 |
+| `phone_run_case` | 同步执行用例并等待完成，返回 Run、步骤和证据 |
+| `phone_start_run` | 后台启动用例，立即返回 `runId` |
+| `phone_get_run_status` | 查询运行状态、步骤详情和证据 |
+| `phone_list_runs` | 列出最近运行记录 |
+| `phone_cancel_run` | 请求取消当前活动的运行 |
+
+## 用例示例和运行
+
+仓库包含 [cases/calculator-7x8.yaml](cases/calculator-7x8.yaml)，它使用 Xiaomi 计算器验证 `7 × 8 = 56`。在本地开发环境可以运行：
+
+```powershell
+pnpm exec tsx scripts/run-case.ts
+```
+
+该命令将：
+
+- 连接当前 Android 设备。
+- 加载并解析 YAML 用例。
+- 依次执行启动应用、清理、点击数字/运算符、等待、断言。
+- 将每一步、截图、UI XML 和最终截图保存到 SQLite 与证据目录。
+- 输出 Run 状态、步骤耗时和证据路径。
+
+运行数据保存在：
+
+```text
+<dataDir>/state/ai-phone-qa.sqlite
+```
+
+YAML 字段说明：
+
+```yaml
+id: TC-CALC-001              # 用例唯一 ID
+name: 计算器 7 乘 8 等于 56
+priority: P2                 # P0/P1/P2/P3
+type: smoke                  # functional/smoke/regression/ui/boundary/negative/performance
+variables:
+  first: "7"
+steps:
+  - action: startApp
+    packageName: com.miui.calculator
+  - action: sleep
+    ms: 800
+  - action: tapText
+    text: "${first}"
+    exact: true
+    retry: 1
+  - action: assertText
+    text: "= 56"
+    timeoutMs: 5000
+    pollMs: 300
+```
+
+已支持动作：
+
+| action | 参数 | 说明 |
+|---|---|---|
+| `startApp` | `packageName`、可选 `activity` | 启动应用 |
+| `tap` | `x`、`y` | 点击坐标 |
+| `tapText` | `text`、可选 `exact`、`index` | 通过 UI 文本/描述定位并点击 |
+| `swipe` | `x1`、`y1`、`x2`、`y2`、可选 `durationMs` | 滑动 |
+| `inputText` | `text` | 输入文本 |
+| `keyEvent` | `key` | 发送按键 |
+| `assertText` | `text`、可选 `exact`、`timeoutMs`、`pollMs` | 轮询 UI 文本断言 |
+| `assertApp` | `packageName`、可选 `timeoutMs`、`pollMs` | 断言前台应用 |
+| `sleep` | `ms` | 等待 |
+| `screenshot` | 无 | 截图并保存证据 |
+
+步骤通用字段：`description`、`timeoutMs`、`retry`、`retryDelayMs`。
+
 ## 证据保存
 
 默认保存到 `dataDir/evidence/<日期>/<设备序列号>/`：
@@ -183,6 +266,7 @@ pnpm exec tsx scripts/verify-controls.ts   # 启动计算器、读取页面、HO
 pnpm exec tsx scripts/verify-tap.ts        # tapText 计算 7×8=56、滑动、HOME
 pnpm exec tsx scripts/verify-input.ts      # 设置搜索框输入 WLAN
 pnpm exec tsx scripts/probe-settings.ts    # 查看设置页 UI 元素
+pnpm exec tsx scripts/run-case.ts          # 执行 cases/calculator-7x8.yaml 并写入 SQLite
 ```
 
 这些脚本默认使用 `.tools/platform-tools/adb`；通过环境变量 `ADB_PATH`、`DEVICE`、`ADB_TIMEOUT_MS` 可以覆盖。
@@ -199,3 +283,4 @@ pnpm exec tsx scripts/probe-settings.ts    # 查看设置页 UI 元素
 ## 版本与变更
 
 - `v0.1.0`：Phase 1 核心实现，Android ADB 工具层、证据目录、配置、自动化测试和真机验证。
+- `v0.2.0`：Phase 2 首版，YAML 用例模型与校验、SQLite 运行持久化、顺序执行引擎、重试、断言、失败取证、后台运行和运行查询工具。

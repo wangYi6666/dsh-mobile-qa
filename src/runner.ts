@@ -1,0 +1,568 @@
+import path from 'node:path';
+import type { PhoneAdbApi } from './adb.js';
+import {
+  caseSummary,
+  loadCaseFile,
+  resolveCasePath,
+  resolveCaseVariables,
+  type CaseStep,
+  type TestCase,
+} from './cases.js';
+import type { ResolvedPhoneConfig } from './config.js';
+import { PluginError, isAbortError, toToolError, type ToolError } from './errors.js';
+import {
+  RunStore,
+  type EvidenceInput,
+  type RunDetails,
+  type RunRecord,
+} from './store.js';
+import { findTextMatches } from './ui-xml.js';
+
+interface StepOutcome {
+  message?: string;
+  details?: Record<string, unknown>;
+  evidence?: EvidenceInput[];
+}
+
+interface ActiveRun {
+  runId: string;
+  serial: string;
+  controller: AbortController;
+  promise: Promise<RunDetails>;
+}
+
+export interface RunCaseOptions {
+  casePath?: string;
+  serial?: string;
+  signal?: AbortSignal;
+}
+
+export interface CancelRunResult {
+  ok: boolean;
+  runId: string;
+  active: boolean;
+  message: string;
+  error?: ToolError;
+}
+
+export function createAbortError(): Error {
+  const error = new Error('The operation was aborted.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    let timer: NodeJS.Timeout;
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function describeStep(step: CaseStep): string {
+  if (step.description) return step.description;
+  switch (step.action) {
+    case 'startApp':
+      return `Start app ${step.packageName}`;
+    case 'tap':
+      return `Tap (${step.x}, ${step.y})`;
+    case 'tapText':
+      return `Tap text "${step.text}"`;
+    case 'swipe':
+      return `Swipe (${step.x1}, ${step.y1}) -> (${step.x2}, ${step.y2})`;
+    case 'inputText':
+      return `Input ${step.text.length} character(s)`;
+    case 'keyEvent':
+      return `Key ${step.key}`;
+    case 'assertText':
+      return `Assert text "${step.text}"`;
+    case 'assertApp':
+      return `Assert app ${step.packageName}`;
+    case 'sleep':
+      return `Sleep ${step.ms}ms`;
+    case 'screenshot':
+      return 'Capture screenshot';
+  }
+}
+
+export class TestRunner {
+  private readonly active = new Map<string, ActiveRun>();
+  private readonly busySerials = new Map<string, string>();
+
+  constructor(
+    private readonly adb: PhoneAdbApi,
+    private readonly store: RunStore,
+  ) {}
+
+  private async executeStepWithRetry(step: CaseStep, serial: string, signal: AbortSignal): Promise<StepOutcome> {
+    const retries = step.retry ?? 0;
+    const attempts = 1 + retries;
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        return await this.executeStep(step, serial, signal);
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        lastError = error;
+        if (attempt < attempts) await delay(step.retryDelayMs ?? 250, signal);
+      }
+    }
+    throw lastError;
+  }
+
+  private async executeStep(step: CaseStep, serial: string, signal: AbortSignal): Promise<StepOutcome> {
+    switch (step.action) {
+      case 'startApp': {
+        const result = await this.adb.startApp(serial, step.packageName, step.activity, signal);
+        return { message: result.output, details: result };
+      }
+      case 'tap': {
+        const result = await this.adb.tap(serial, step.x, step.y, signal);
+        return { message: `Tapped (${step.x}, ${step.y}).`, details: result };
+      }
+      case 'tapText': {
+        const result = await this.adb.tapText(
+          serial,
+          step.text,
+          {
+            exact: step.exact ?? false,
+            ...(step.index !== undefined ? { index: step.index } : {}),
+          },
+          signal,
+        );
+        if (!result.ok) {
+          throw new PluginError(
+            result.error?.code ?? 'TAP_TEXT_FAILED',
+            result.error?.message ?? `Could not tap text "${step.text}".`,
+            result.error?.details,
+          );
+        }
+        return {
+          message: `Tapped "${step.text}" at (${result.tapped?.x}, ${result.tapped?.y}).`,
+          details: {
+            text: step.text,
+            matchedCount: result.matchedCount,
+            tapped: result.tapped,
+          },
+          evidence: result.xmlPath ? [{ kind: 'ui', path: result.xmlPath }] : [],
+        };
+      }
+      case 'swipe': {
+        const result = await this.adb.swipe(
+          serial,
+          {
+            x1: step.x1,
+            y1: step.y1,
+            x2: step.x2,
+            y2: step.y2,
+            durationMs: step.durationMs,
+          },
+          signal,
+        );
+        return { message: 'Swipe complete.', details: result };
+      }
+      case 'inputText': {
+        const result = await this.adb.inputText(serial, step.text, signal);
+        return { message: `Entered text (${result.mode}).`, details: { mode: result.mode, characters: result.characters } };
+      }
+      case 'keyEvent': {
+        const result = await this.adb.keyEvent(serial, step.key, signal);
+        return { message: `Sent ${result.keyCode}.`, details: result };
+      }
+      case 'assertText': {
+        const timeoutMs = step.timeoutMs ?? 5000;
+        const pollMs = step.pollMs ?? 300;
+        const deadline = Date.now() + timeoutMs;
+        let polls = 0;
+        let lastXmlPath: string | undefined;
+
+        for (;;) {
+          if (signal.aborted) throw createAbortError();
+          const dump = await this.adb.dumpUi(serial, signal);
+          lastXmlPath = dump.xmlPath;
+          polls += 1;
+          const matches = findTextMatches(dump.nodes, step.text, step.exact ?? false);
+          if (matches.length > 0) {
+            return {
+              message: `Text "${step.text}" found after ${polls} poll(s).`,
+              details: {
+                text: step.text,
+                matchedCount: matches.length,
+                polls,
+                xmlPath: dump.xmlPath,
+                firstMatch: matches[0]?.node,
+              },
+              evidence: [{ kind: 'ui', path: dump.xmlPath }],
+            };
+          }
+          if (Date.now() >= deadline) {
+            throw new PluginError(
+              'TEXT_NOT_FOUND',
+              `Text "${step.text}" was not found within ${timeoutMs}ms.`,
+              `Polls: ${polls}. Last UI dump: ${lastXmlPath ?? 'none'}`,
+            );
+          }
+          await delay(pollMs, signal);
+        }
+      }
+      case 'assertApp': {
+        const timeoutMs = step.timeoutMs ?? 5000;
+        const pollMs = step.pollMs ?? 300;
+        const deadline = Date.now() + timeoutMs;
+        let polls = 0;
+
+        for (;;) {
+          if (signal.aborted) throw createAbortError();
+          const current = await this.adb.currentApp(serial, signal);
+          polls += 1;
+          if (current.packageName === step.packageName) {
+            return {
+              message: `App ${step.packageName} is in the foreground.`,
+              details: { ...current, polls },
+            };
+          }
+          if (Date.now() >= deadline) {
+            throw new PluginError(
+              'APP_NOT_FOREGROUND',
+              `App ${step.packageName} was not the foreground app within ${timeoutMs}ms.`,
+              `Last observed: ${current.component}`,
+            );
+          }
+          await delay(pollMs, signal);
+        }
+      }
+      case 'sleep': {
+        await delay(step.ms, signal);
+        return { message: `Slept ${step.ms}ms.` };
+      }
+      case 'screenshot': {
+        const result = await this.adb.screenshot(serial, signal);
+        return {
+          message: `Screenshot saved: ${result.path}`,
+          details: { ...result },
+          evidence: [{ kind: 'screenshot', path: result.path }],
+        };
+      }
+    }
+  }
+
+  private async captureFailureEvidence(serial: string, signal: AbortSignal): Promise<EvidenceInput[]> {
+    const evidence: EvidenceInput[] = [];
+    if (signal.aborted) return evidence;
+
+    try {
+      const shot = await this.adb.screenshot(serial, signal);
+      evidence.push({ kind: 'failure-screenshot', path: shot.path });
+    } catch {
+      // Evidence collection must not mask the original step failure.
+    }
+    try {
+      const ui = await this.adb.dumpUi(serial, signal);
+      evidence.push({ kind: 'failure-ui', path: ui.xmlPath });
+    } catch {
+      // Ignore secondary failures.
+    }
+    try {
+      const logs = await this.adb.collectLogcat(serial, 200, signal);
+      evidence.push({ kind: 'failure-logcat', path: logs.path });
+    } catch {
+      // Ignore secondary failures.
+    }
+    return evidence;
+  }
+
+  private async executeRun(
+    testCase: TestCase,
+    serial: string,
+    run: RunRecord,
+    controller: AbortController,
+  ): Promise<RunDetails> {
+    let status: 'passed' | 'failed' | 'cancelled' = 'passed';
+    let runError: ToolError | undefined;
+
+    for (let index = 0; index < testCase.steps.length; index += 1) {
+      const step = testCase.steps[index] as CaseStep;
+      if (controller.signal.aborted) {
+        status = 'cancelled';
+        runError = { code: 'RUN_CANCELLED', message: 'Run cancelled before the next step.' };
+        break;
+      }
+
+      const startedAt = new Date().toISOString();
+      const startedMs = Date.now();
+
+      try {
+        const outcome = await this.executeStepWithRetry(step, serial, controller.signal);
+        const endedAt = new Date().toISOString();
+        await this.store.addStepResult({
+          runId: run.id,
+          stepIndex: index,
+          action: step.action,
+          description: describeStep(step),
+          status: 'passed',
+          startedAt,
+          endedAt,
+          durationMs: Date.now() - startedMs,
+          ...(outcome.message ? { message: outcome.message } : {}),
+          ...(outcome.details ? { details: outcome.details } : {}),
+          ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
+        });
+      } catch (error) {
+        const endedAt = new Date().toISOString();
+        const durationMs = Date.now() - startedMs;
+
+        if (isAbortError(error)) {
+          await this.store.addStepResult({
+            runId: run.id,
+            stepIndex: index,
+            action: step.action,
+            description: describeStep(step),
+            status: 'failed',
+            startedAt,
+            endedAt,
+            durationMs,
+            message: 'Run cancelled by user.',
+          });
+          status = 'cancelled';
+          runError = { code: 'RUN_CANCELLED', message: 'Run cancelled by user.' };
+          break;
+        }
+
+        const toolError = toToolError(error);
+        const evidence = await this.captureFailureEvidence(serial, controller.signal);
+        await this.store.addStepResult({
+          runId: run.id,
+          stepIndex: index,
+          action: step.action,
+          description: describeStep(step),
+          status: 'failed',
+          startedAt,
+          endedAt,
+          durationMs,
+          message: toolError.message,
+          details: { error: toolError },
+          evidence,
+        });
+        status = 'failed';
+        runError = toolError;
+        break;
+      }
+    }
+
+    if (status === 'passed') {
+      try {
+        const finalScreenshot = await this.adb.screenshot(serial, controller.signal);
+        await this.store.addEvidence(run.id, null, 'final-screenshot', finalScreenshot.path, {
+          width: finalScreenshot.width,
+          height: finalScreenshot.height,
+        });
+      } catch {
+        // A final screenshot is helpful but must not fail a passing run.
+      }
+    }
+
+    await this.store.finishRun({
+      runId: run.id,
+      status,
+      endedAt: new Date().toISOString(),
+      ...(runError ? { error: runError } : {}),
+    });
+
+    const details = await this.store.getRun(run.id);
+    if (details) return details;
+    return {
+      ...run,
+      status,
+      endedAt: new Date().toISOString(),
+      ...(runError ? { error: runError } : {}),
+      steps: [],
+      evidence: [],
+    };
+  }
+
+  private async launchCase(
+    testCase: TestCase,
+    options: RunCaseOptions = {},
+  ): Promise<{ run: RunRecord; promise: Promise<RunDetails> }> {
+    const resolved = resolveCaseVariables(testCase);
+    const controller = new AbortController();
+    let detachExternalAbort: (() => void) | undefined;
+    if (options.signal) {
+      if (options.signal.aborted) throw createAbortError();
+      const onAbort = () => controller.abort();
+      options.signal.addEventListener('abort', onAbort, { once: true });
+      detachExternalAbort = () => options.signal?.removeEventListener('abort', onAbort);
+    }
+
+    let serial: string;
+    try {
+      serial = await this.adb.resolveSerial(options.serial, controller.signal);
+    } catch (error) {
+      detachExternalAbort?.();
+      throw error;
+    }
+
+    if (this.busySerials.has(serial)) {
+      detachExternalAbort?.();
+      throw new PluginError(
+        'DEVICE_BUSY',
+        `Device ${serial} already has an active test run: ${this.busySerials.get(serial)}.`,
+      );
+    }
+
+    this.busySerials.set(serial, 'pending');
+    let run: RunRecord;
+    try {
+      run = await this.store.createRun({
+        caseId: resolved.id,
+        caseName: resolved.name,
+        ...(options.casePath ? { casePath: options.casePath } : {}),
+        serial,
+        totalSteps: resolved.steps.length,
+        metadata: {
+          priority: resolved.priority,
+          type: resolved.type,
+          ...(resolved.source ? { source: resolved.source } : {}),
+        },
+      });
+    } catch (error) {
+      this.busySerials.delete(serial);
+      detachExternalAbort?.();
+      throw error;
+    }
+    this.busySerials.set(serial, run.id);
+
+    const promise = this.executeRun(resolved, serial, run, controller).finally(() => {
+      this.active.delete(run.id);
+      this.busySerials.delete(serial);
+      detachExternalAbort?.();
+    });
+    promise.catch(() => undefined);
+
+    this.active.set(run.id, { runId: run.id, serial, controller, promise });
+    return { run, promise };
+  }
+
+  async runCase(testCase: TestCase, options: RunCaseOptions = {}): Promise<RunDetails> {
+    const { promise } = await this.launchCase(testCase, options);
+    return await promise;
+  }
+
+  async startCase(testCase: TestCase, options: RunCaseOptions = {}): Promise<RunRecord> {
+    const { run, promise } = await this.launchCase(testCase, options);
+    void promise;
+    return run;
+  }
+
+  async cancelRun(runId: string): Promise<CancelRunResult> {
+    const active = this.active.get(runId);
+    if (!active) {
+      return {
+        ok: false,
+        runId,
+        active: false,
+        message: `Run ${runId} is not currently active.`,
+        error: { code: 'RUN_NOT_ACTIVE', message: `Run ${runId} is not currently active.` },
+      };
+    }
+    active.controller.abort();
+    return {
+      ok: true,
+      runId,
+      active: true,
+      message: 'Cancellation requested. The run will stop at the next safe point.',
+    };
+  }
+
+  dispose(): void {
+    for (const active of this.active.values()) active.controller.abort();
+  }
+}
+
+export class RunService {
+  private store?: RunStore;
+  private storePromise?: Promise<RunStore>;
+  private runner?: TestRunner;
+
+  constructor(
+    private readonly adb: PhoneAdbApi,
+    private readonly config: ResolvedPhoneConfig,
+  ) {}
+
+  async getStore(): Promise<RunStore> {
+    if (this.store) return this.store;
+    if (!this.storePromise) {
+      this.storePromise = RunStore.open(path.join(this.config.dataDir, 'state', 'ai-phone-qa.sqlite')).then((store) => {
+        this.store = store;
+        return store;
+      });
+    }
+    return await this.storePromise;
+  }
+
+  async getRunner(): Promise<TestRunner> {
+    const store = await this.getStore();
+    if (!this.runner) this.runner = new TestRunner(this.adb, store);
+    return this.runner;
+  }
+
+  async loadCase(casePath: string): Promise<{ casePath: string; testCase: TestCase }> {
+    const resolvedPath = resolveCasePath(casePath, this.config.casesDir);
+    return { casePath: resolvedPath, testCase: await loadCaseFile(resolvedPath) };
+  }
+
+  async validateCase(casePath: string) {
+    const loaded = await this.loadCase(casePath);
+    return {
+      casePath: loaded.casePath,
+      ...caseSummary(loaded.testCase),
+    };
+  }
+
+  async runCase(casePath: string, options: { serial?: string; signal?: AbortSignal } = {}): Promise<RunDetails> {
+    const loaded = await this.loadCase(casePath);
+    const runner = await this.getRunner();
+    return await runner.runCase(loaded.testCase, {
+      casePath: loaded.casePath,
+      serial: options.serial,
+      signal: options.signal,
+    });
+  }
+
+  async startCase(casePath: string, options: { serial?: string } = {}): Promise<RunRecord> {
+    const loaded = await this.loadCase(casePath);
+    const runner = await this.getRunner();
+    return await runner.startCase(loaded.testCase, { casePath: loaded.casePath, serial: options.serial });
+  }
+
+  async getRun(runId: string): Promise<RunDetails | null> {
+    const store = await this.getStore();
+    return await store.getRun(runId);
+  }
+
+  async listRuns(limit = 20): Promise<RunRecord[]> {
+    const store = await this.getStore();
+    return await store.listRuns(limit);
+  }
+
+  async cancelRun(runId: string): Promise<CancelRunResult> {
+    const runner = await this.getRunner();
+    return await runner.cancelRun(runId);
+  }
+
+  dispose(): void {
+    this.runner?.dispose();
+  }
+}
