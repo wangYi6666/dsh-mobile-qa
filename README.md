@@ -13,7 +13,7 @@
 - Android 真机链路已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上完成真实设备验证。
 - Windows OCR 已在真实 Android 截图上验证，并接入 `tapText` 的自动回退链。
 - iOS 已实现 WebDriverAgent 客户端和状态/截图/点击工具，尚未在真实 iOS 设备上验证。
-- 仓库持续维护中；当前插件版本为 `0.17.0`。
+- 仓库持续维护中；当前插件版本为 `0.18.0`。
 
 基本信息：
 
@@ -141,7 +141,7 @@ DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试�
 
 **方式 A：使用发布包（推荐给测试使用者）**
 
-维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.17.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
+维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.18.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
 
 **方式 B：从源码构建**
 
@@ -159,7 +159,7 @@ pnpm pack --pack-destination dist
 然后安装到 DSH profile：
 
 ```powershell
-dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.17.0.tgz
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.18.0.tgz
 ```
 
 > `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-mobile-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。`desktop` profile 由 Electron 桌面端独占管理，普通 `dsh plugin` CLI 可能被拒绝（`profile "desktop" is managed exclusively by the Electron application`）；此时请使用桌面端 **Plugins** 页面安装本地 tgz，或使用桌面端自带的 CLI。
@@ -1394,6 +1394,7 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.15.0`：新增微信开发者工具小程序自动化与白盒能力：YAML `devtools` 步骤与断言、自动真机调试、Istanbul 源码插桩覆盖率（自动采集/合并/阈值）、交付包“小程序白盒”章节、console/异常/网络采集断言、运行时变量提取、页面快照脱敏、视觉回归、性能指标，以及 MP4 录屏（`mode: screen` 用内置 ffmpeg 屏幕捕获，`mode: frames` 截帧回退）。
 - `v0.16.0`：新增本地网页测试（Playwright 驱动 Chrome/Edge）：`web_status`/`web_open`/`web_action`/`web_close` 工具与 YAML `web` 步骤、页面断言/截图/视觉基线、console/异常/网络采集、Chromium V8 JavaScript 覆盖率（行/函数/近似分支）写入覆盖率快照并进入交付包。
 - `v0.17.0`：新增 Web 性能测试（Lighthouse 12 + 页面性能指标 + 阈值断言）与 Web 交付章节（13_Web测试记录.xlsx、总结报告“5. Web 测试”）。
+- `v0.18.0`：适配 DSH 0.3.0-rc.4：`engines.dsh` 更新为 `^0.3.0-rc.4`，`@deepseek-ai/dsh-tools` / `schemastery` / `cordis` peer 声明同步到运行版本。
 
 ## 许可证
 
