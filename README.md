@@ -13,7 +13,7 @@
 - Android 真机链路已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上完成真实设备验证。
 - Windows OCR 已在真实 Android 截图上验证，并接入 `tapText` 的自动回退链。
 - iOS 已实现 WebDriverAgent 客户端和状态/截图/点击工具，尚未在真实 iOS 设备上验证。
-- 仓库持续维护中；当前插件版本为 `0.14.0`。
+- 仓库持续维护中；当前插件版本为 `0.14.1`。
 
 基本信息：
 
@@ -127,6 +127,7 @@ DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试�
 - **只在授权测试设备上运行**；不要在主用手机、真实支付、私人消息或重要数据上运行自动化。
 - **配对码不要发给模型或粘贴到聊天**。请使用 DSH 设置页的本地配对表单，或本地 `pnpm pair:device` 脚本。
 - **插件不包含模型**。没有可用的 DSH 模型时，AI 无法自动规划并调用这些工具；只能在人工或脚本层直接调用。
+- **不要自动修改设备输入法**。无论当前是九键、全拼还是其他输入法，都直接使用；不要自动安装、启用、切换或重置输入法。`phone_input_text` 仅发送可打印 ASCII；中文/Unicode 优先在当前输入法上点击按键和候选词。
 - **OCR 仅支持 Windows**，依赖系统 OCR 语言包；屏幕分辨率、缩放、模糊和复杂背景会影响识别准确率。
 - **iOS 需要用户自行安装、签名和启动 WebDriverAgent**。当前 iOS 仅覆盖 WDA 基础工具，尚未接入统一 RunStore、交付包和真机验证。
 - **白盒测试会执行被测试项目 `package.json` 中的白名单脚本**；只对你信任的项目开启，并确认脚本不会执行危险操作。
@@ -140,7 +141,7 @@ DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试�
 
 **方式 A：使用发布包（推荐给测试使用者）**
 
-维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.14.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
+维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.14.1.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
 
 **方式 B：从源码构建**
 
@@ -158,7 +159,7 @@ pnpm pack --pack-destination dist
 然后安装到 DSH profile：
 
 ```powershell
-dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.14.0.tgz
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.14.1.tgz
 ```
 
 > `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-mobile-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。`desktop` profile 由 Electron 桌面端独占管理，普通 `dsh plugin` CLI 可能被拒绝（`profile "desktop" is managed exclusively by the Electron application`）；此时请使用桌面端 **Plugins** 页面安装本地 tgz，或使用桌面端自带的 CLI。
@@ -368,8 +369,8 @@ dsh --profile ai-phone-qa-test --dump-config
 | `deliverablesDir` | `<dataDir>/deliverables` | 客户交付包输出目录 |
 | `requirementsDir` | `<dataDir>/requirements` | 需求文件目录；相对 `filePath` 按此目录解析 |
 | `commandTimeoutMs` | `20000` | 单次 ADB 命令超时时间 |
-| `allowUnicodeViaAdbKeyboard` | `false` | 是否允许通过 ADBKeyboard 输入中文/Unicode |
-| `adbKeyboardPackage` | `com.android.adbkeyboard` | ADBKeyboard 的包名 |
+| `allowUnicodeViaAdbKeyboard` | `false` | 仅在当前输入法已经是 ADBKeyboard 时允许通过它输入中文/Unicode；插件不会安装或切换输入法 |
+| `adbKeyboardPackage` | `com.android.adbkeyboard` | 已激活的 ADBKeyboard 兼容输入法包名 |
 | `tapTextCache` | `true` | 是否复用经过前景页面和截图指纹校验的 `tapText` 坐标 |
 | `tapTextCacheTtlMs` | `1800000` | 缓存最大年龄，默认 30 分钟 |
 | `iosWdaBaseUrl` | `http://127.0.0.1:8100` | 外部启动的 WebDriverAgent HTTP 地址 |
@@ -404,15 +405,17 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 
 如果 profile 配置了 `defaultDevice`，后续工具可以省略 `serial`；如果只连接了一台设备，也会自动选中。
 
-### 4. Unicode 输入
+### 4. 输入法与 Unicode 输入
 
-基础 `phone_input_text` 仅支持可打印 ASCII，空格会被转换为 Android input text 所需的 `%s`。中文/Unicode 输入需要：
+**优先直接使用设备当前输入法**，不要为了方便输入而安装、启用、切换、重置或修改输入法/键盘布局。无论当前是九键、全拼还是其他输入法，都应直接操作当前键盘。
 
-1. 在测试设备上安装并启用受信任的 ADBKeyboard 兼容输入法；
-2. 将该输入法设为默认输入法；
-3. 将配置中的 `allowUnicodeViaAdbKeyboard` 设为 `true`。
+插件通过 DSH 的 `systemPrompt` 系统提示节注册这条设备操作规则，使模型在会话中始终看到“使用当前输入法、不要自动修改输入法”的要求。
 
-否则工具会返回 `UNICODE_INPUT_UNSUPPORTED`，不会偷偷改变设备输入法。
+- `phone_input_text` 只发送可打印 ASCII，空格会转换为 Android `input text` 所需的 `%s`。
+- 中文/Unicode 输入时，先观察当前键盘，再通过 `phone_screenshot` / `phone_dump_ui` 查看按键和候选词，使用 `phone_tap_text` / `phone_ocr_tap_text` / `phone_tap` 点击按键和候选词，必要时用 `phone_keyevent`。
+- 如果当前输入法已经本身就是 ADBKeyboard，并且配置中 `allowUnicodeViaAdbKeyboard=true`，才可以通过它发送 Unicode。
+- 如果当前输入法无法完成输入，先向用户说明并取得明确许可，再考虑任何键盘设置变更；插件不会自动修改设备输入法。
+- 非 ASCII 且当前没有可用输入路径时，工具返回 `UNICODE_INPUT_UNSUPPORTED`，不会偷偷改变设备输入法。
 
 ## 工具列表
 
@@ -429,7 +432,7 @@ phone_connect_device { "address": "192.168.1.20:37633" }
 | `phone_tap` | 点击原始屏幕坐标 |
 | `phone_tap_text` | 根据文本/描述定位并点击元素 |
 | `phone_swipe` | 滑动屏幕 |
-| `phone_input_text` | 输入文本 |
+| `phone_input_text` | 输入可打印 ASCII 文本；不会切换输入法 |
 | `phone_keyevent` | 发送 HOME/BACK/ENTER 等按键 |
 | `phone_start_app` | 启动应用 |
 | `phone_current_app` | 获取当前前台应用和 Activity |
@@ -1101,6 +1104,7 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.12.0`：将 OCR 自动接入 `tapText` 的 UI dump/文本缺失回退链，并记录步骤详情和截图证据。
 - `v0.13.0`：新增基于 WebDriverAgent 的 iOS 状态、截图和按文本点击工具。
 - `v0.14.0`：插件包名改为 `dsh-mobile-qa`，与 Git 仓库名保持一致；Cordis 内部 id 保持 `ai-phone-qa` 以兼容已有 profile。
+- `v0.14.1`：新增设备输入法规则：优先直接使用当前九键/全拼等输入法，不自动安装、切换或重置输入法；规则通过 DSH `systemPrompt` 注册。
 
 ## 许可证
 

@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const React = require('react');
     const inject = ['slots'];
-    const VERSION = '0.14.0';
+    const VERSION = '0.14.1';
 
     const colors = {
       text: 'var(--dsw-alias-label-primary, #1f2328)',
@@ -34,6 +34,7 @@ window.__ModuleLoader__.load({
         item('4. 缺陷与需求', 'phone_create_defect_from_run 可从失败运行生成缺陷；phone_import_requirements 支持 YAML/JSON/Markdown/文本/DOCX/PDF 需求文件。'),
         item('5. 无线调试配对', '在手机开发者选项中打开无线调试，选择“使用配对码配对”。在任务中心输入配对地址和 6 位配对码并点击配对；配对成功后输入无线调试连接端口并点击连接。配对码只在本机浏览器与 Host 之间提交，不进入聊天记录。'),
         item('6. 配置与限制', '插件配置提供 adbPath、dataDir、casesDir、deliverablesDir、requirementsDir、commandTimeoutMs 等字段。任务中心读取 SQLite、本地目录和 ADB 设备列表；当前支持配对、连接、断开设备和取消运行。启动任务和实时日志流尚未实现。'),
+        item('7. 输入法规则', '优先使用设备当前输入法，九键或全拼都直接操作，不自动安装、切换或重置输入法。phone_input_text 仅用于可打印 ASCII；中文请在当前输入法上点击按键和候选词。只有当前已经是 ADBKeyboard 且配置允许时，才使用其 Unicode 输入。'),
         React.createElement('div', { style: { color: colors.muted, fontSize: '12px', lineHeight: 1.6 } },
           '运行日志、用例、SQLite 数据和交付包位于 dataDir 下。插件不会自动越权操作未授权设备。'),
       );

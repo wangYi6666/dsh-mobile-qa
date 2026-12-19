@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-qa",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "DSH Mobile QA - AI real-device testing plugin for DeepSeek Harness.",
   "license": "Apache-2.0",
   "type": "module",

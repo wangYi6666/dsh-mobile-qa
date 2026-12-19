@@ -13,7 +13,7 @@ Current status:
 - The Android real-device path has been validated on a Xiaomi 18 (Android 17 / HyperOS 4.0.6).
 - Windows OCR was validated on real Android screenshots and is integrated into the automatic `tapText` fallback chain.
 - iOS includes a WebDriverAgent client and status/screenshot/tap tools, but has not yet been validated on a real iOS device.
-- The repository is actively maintained; the current plugin version is `0.14.0`.
+- The repository is actively maintained; the current plugin version is `0.14.1`.
 
 Basic information:
 
@@ -127,6 +127,7 @@ Validated on a Xiaomi 18 (Android 17 / HyperOS 4.0.6) over WiFi:
 - **Run only on authorized test devices.** Do not run automation on a primary phone, real payment flows, private messages, or important data.
 - **Do not send pairing codes to the model or paste them into chat.** Use the local pairing form on the DSH settings page or the local `pnpm pair:device` script.
 - **The plugin does not include a model.** Without a usable DSH model, AI cannot plan and invoke these tools automatically; tools would only be callable manually or from scripts.
+- **Never change the device input method automatically.** Whether the current IME is 9-key (九键), full pinyin (全拼), or another keyboard, use it as-is. Do not install, enable, switch, or reset an IME. `phone_input_text` sends printable ASCII only; for Chinese/Unicode, prefer tapping keys and candidates on the current IME.
 - **OCR supports Windows only** and depends on installed language packs. Resolution, scaling, blur, and complex backgrounds affect accuracy.
 - **iOS requires the user to install, sign, and start WebDriverAgent.** The current iOS support covers WDA basics only and has not been validated on a real device or integrated into RunStore/delivery packages.
 - **White-box testing executes allowlisted scripts from the project `package.json`.** Enable it only for trusted projects and verify that those scripts cannot perform dangerous actions.
@@ -140,7 +141,7 @@ Validated on a Xiaomi 18 (Android 17 / HyperOS 4.0.6) over WiFi:
 
 **Option A: release package (recommended for test users)**
 
-The maintainer generates `dsh-mobile-qa-0.14.0.tgz` with `pnpm pack --pack-destination dist` and uploads it to a Gitee or GitHub release. Download the tgz from a release, or use Option B if no release asset is available.
+The maintainer generates `dsh-mobile-qa-0.14.1.tgz` with `pnpm pack --pack-destination dist` and uploads it to a Gitee or GitHub release. Download the tgz from a release, or use Option B if no release asset is available.
 
 **Option B: build from source**
 
@@ -158,7 +159,7 @@ pnpm pack --pack-destination dist
 Install the package into a DSH profile:
 
 ```powershell
-dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.14.0.tgz
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.14.1.tgz
 ```
 
 > Replace `my-phone-qa` with your profile name, for example `desktop`. Some pnpm versions require `-w` and otherwise report `ERR_PNPM_ADDING_TO_ROOT`. After installation DSH appends `dsh-mobile-qa` to the profile's bundle list. The profile must include `@deepseek-ai/dsh-web-app` to display the "AI 真机测试" settings page. To use it in the current desktop DSH, install into the `desktop` profile and restart DSH. The `desktop` profile is managed exclusively by the Electron desktop app; a generic `dsh plugin` CLI may be refused with `profile "desktop" is managed exclusively by the Electron application`. In that case use the desktop **Plugins** page to install the local tgz, or use the desktop app's bundled CLI.
@@ -216,6 +217,18 @@ To inspect the current window or screen:
 phone_current_app
 phone_screenshot
 ```
+
+#### Input method and Unicode input
+
+Use the device's current input method directly. Do not install, enable, switch, reset, or otherwise change the IME or keyboard layout unless the user explicitly asks for that change.
+
+The plugin registers this policy through a DSH `systemPrompt` section so the model sees it in every session.
+
+- `phone_input_text` sends printable ASCII text only and never changes the IME.
+- For Chinese/Unicode text, inspect the current keyboard, then tap visible keys and candidates through `phone_screenshot` / `phone_dump_ui` together with `phone_tap_text` / `phone_ocr_tap_text` / `phone_tap`, and use `phone_keyevent` when necessary.
+- Use `allowUnicodeViaAdbKeyboard=true` only when ADBKeyboard is already the active IME; it is not permission to switch the IME.
+- If the current IME cannot complete the input, report the limitation and ask the user for permission before changing any keyboard setting.
+- When no valid non-ASCII input path exists, `phone_input_text` returns `UNICODE_INPUT_UNSUPPORTED` without silently modifying the IME.
 
 ### 5. Prepare a test case
 
@@ -345,8 +358,8 @@ Confirm that the output contains `# == dsh-mobile-qa` and `id: ai-phone-qa`. Res
 | `deliverablesDir` | `<dataDir>/deliverables` | Client delivery package output directory |
 | `requirementsDir` | `<dataDir>/requirements` | Requirement file directory for relative paths |
 | `commandTimeoutMs` | `20000` | Single ADB command timeout |
-| `allowUnicodeViaAdbKeyboard` | `false` | Allow Chinese/Unicode input through ADBKeyboard |
-| `adbKeyboardPackage` | `com.android.adbkeyboard` | ADBKeyboard package name |
+| `allowUnicodeViaAdbKeyboard` | `false` | Allow Chinese/Unicode input through ADBKeyboard only when it is already the active IME; the plugin never installs or switches IMEs |
+| `adbKeyboardPackage` | `com.android.adbkeyboard` | Package name of an already-active ADBKeyboard-compatible IME |
 | `tapTextCache` | `true` | Reuse visually verified `tapText` coordinates |
 | `tapTextCacheTtlMs` | `1800000` | Maximum cache age (30 minutes) |
 | `iosWdaBaseUrl` | `http://127.0.0.1:8100` | WebDriverAgent HTTP base URL |
@@ -369,7 +382,7 @@ Confirm that the output contains `# == dsh-mobile-qa` and `id: ai-phone-qa`. Res
 | `phone_tap` | Tap raw screen coordinates |
 | `phone_tap_text` | Find and tap an element by text/description |
 | `phone_swipe` | Swipe the screen |
-| `phone_input_text` | Input text |
+| `phone_input_text` | Input printable ASCII text; does not switch the IME |
 | `phone_keyevent` | Send HOME/BACK/ENTER and other key events |
 | `phone_start_app` | Launch an app |
 | `phone_current_app` | Read the current foreground app and Activity |

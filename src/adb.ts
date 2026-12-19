@@ -1367,7 +1367,7 @@ export class AdbClient implements PhoneAdbApi {
 
     throw new AdbError(
       'UNICODE_INPUT_UNSUPPORTED',
-      'Basic ADB input text only supports printable ASCII. Install and activate ADBKeyboard and set allowUnicodeViaAdbKeyboard=true for Chinese/Unicode input.',
+      'Basic ADB input text only supports printable ASCII. This plugin does not install or change the device input method. Use the current 9-key/full-pinyin IME directly for Chinese/Unicode text, or use ADBKeyboard only when it is already the active IME and allowUnicodeViaAdbKeyboard=true.',
     );
   }
 

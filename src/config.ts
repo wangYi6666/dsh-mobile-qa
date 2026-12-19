@@ -18,9 +18,12 @@ export interface Config {
   requirementsDir: string;
   /** Timeout applied to each adb command. */
   commandTimeoutMs: number;
-  /** Enable Unicode text input through ADBKeyboard when it is the active IME. */
+  /**
+   * Allow Unicode text input through ADBKeyboard only when it is already the
+   * active IME. The plugin never installs, enables, or switches the device IME.
+   */
   allowUnicodeViaAdbKeyboard: boolean;
-  /** Package name of the ADBKeyboard-compatible IME. */
+  /** Package name of an already-active ADBKeyboard-compatible IME. */
   adbKeyboardPackage: string;
   /** Reuse verified tapText coordinates when the foreground page still looks the same. */
   tapTextCache: boolean;

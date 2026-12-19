@@ -8,3 +8,5 @@ data/
 Thumbs.db
 coverage/
 .vitest/
+# Local environment diagnostics (ACL repair backups/reports)
+acl-repair/

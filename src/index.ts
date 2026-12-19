@@ -10,6 +10,7 @@ import { createCoverageTools } from './coverage-tools.js';
 import { DefectService } from './defects.js';
 import { createDefectTools } from './defect-tools.js';
 import { DeviceActionService } from './device-actions.js';
+import { DEVICE_INPUT_METHOD_POLICY, DEVICE_INPUT_METHOD_POLICY_SECTION } from './device-rules.js';
 import { PluginError, toToolError } from './errors.js';
 import { DeliverableService } from './deliverables.js';
 import { createDeliverableTools } from './deliverable-tools.js';
@@ -63,6 +64,7 @@ export { WhiteboxService } from './whitebox.js';
 export { createWhiteboxTools } from './whitebox-tools.js';
 export { DashboardService } from './dashboard.js';
 export { DeviceActionService } from './device-actions.js';
+export { DEVICE_INPUT_METHOD_POLICY, DEVICE_INPUT_METHOD_POLICY_SECTION } from './device-rules.js';
 export { TaskActionService } from './task-actions.js';
 export { MultiDeviceRunService } from './multi-device.js';
 export { createMultiDeviceTools } from './multi-device-tools.js';
@@ -158,6 +160,56 @@ interface DashboardContext {
   webServer?: DashboardWebServer;
 }
 
+interface SystemPromptSection {
+  name: string;
+  order: number;
+  text: string;
+  interpolate: false;
+  retirement?: string;
+}
+
+interface SystemPromptService {
+  section(section: SystemPromptSection): () => void;
+}
+
+interface SystemPromptContext {
+  get?: (name: string) => unknown;
+  effect?: (callback: () => () => void) => void;
+  inject?: (dependencies: string[], callback: (context: SystemPromptContext) => void) => unknown;
+  systemPrompt?: SystemPromptService;
+}
+
+function mountDeviceInputMethodPolicy(context: SystemPromptContext, systemPrompt: SystemPromptService): void {
+  const register = () => systemPrompt.section({
+    name: DEVICE_INPUT_METHOD_POLICY_SECTION,
+    order: 200,
+    text: DEVICE_INPUT_METHOD_POLICY,
+    interpolate: false,
+    retirement: 'The DSH Mobile QA device input-method policy no longer applies.',
+  });
+  if (typeof context.effect === 'function') {
+    context.effect(register);
+  } else {
+    register();
+  }
+}
+
+export function registerDeviceInputMethodPolicy(ctx: Context): void {
+  const context = ctx as unknown as SystemPromptContext;
+  const register = (child: SystemPromptContext) => {
+    const systemPrompt = child.systemPrompt
+      ?? (typeof child.get === 'function' ? (child.get('systemPrompt') as SystemPromptService | undefined) : undefined);
+    if (systemPrompt && typeof systemPrompt.section === 'function') {
+      mountDeviceInputMethodPolicy(child, systemPrompt);
+    }
+  };
+  if (typeof context.inject === 'function') {
+    context.inject(['systemPrompt'], register);
+    return;
+  }
+  register(context);
+}
+
 function mountDashboardRoutes(
   context: DashboardContext,
   dashboard: DashboardService,
@@ -231,6 +283,7 @@ function registerDashboardRoutes(
 }
 
 export function apply(ctx: Context, config: Config) {
+  registerDeviceInputMethodPolicy(ctx);
   const resolvedConfig = resolveConfig(config);
   const adb = new AdbClient(resolvedConfig);
   const runService = new RunService(adb, resolvedConfig);

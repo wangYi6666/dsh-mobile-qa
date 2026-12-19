@@ -590,7 +590,7 @@ export function createPhoneTools(adb: PhoneAdbApi, recorder?: StepRecorder) {
 
     defineTool({
       name: 'phone_input_text',
-      description: 'Enter text into the focused Android input. Basic mode supports printable ASCII; Unicode requires ADBKeyboard configured in plugin settings.',
+      description: 'Enter printable ASCII text into the focused Android input. This tool never installs or changes the device input method. Use the currently active IME directly; for 9-key (九键) or full-pinyin (全拼) Chinese input, tap the visible keyboard keys and candidates with the tap/keyevent tools. If ADBKeyboard is already the active IME and allowUnicodeViaAdbKeyboard is enabled, Unicode may be sent through it.',
       parameters: {
         text: { type: 'string', required: true, description: 'Text to enter.' },
         serial: serialParameter,
