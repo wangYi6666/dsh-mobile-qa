@@ -125,6 +125,24 @@ const stepSchema = z.discriminatedUnion('action', [
   z
     .object({
       ...commonShape,
+      action: z.literal('web'),
+      command: z.string().min(1),
+      url: z.string().optional(),
+      selector: z.string().optional(),
+      index: nonNegativeInt.optional(),
+      value: z.string().optional(),
+      text: z.string().optional(),
+      script: z.string().optional(),
+      projectName: z.string().optional(),
+      baseline: z.string().optional(),
+      threshold: z.number().min(0).max(1).optional(),
+      fullPage: z.boolean().optional(),
+      operator: z.enum(['eq', 'ne', 'contains', 'gt', 'lt', 'gte', 'lte', 'regex']).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...commonShape,
       action: z.literal('sleep'),
       ms: z.number().int().min(0).max(120_000),
     })
@@ -270,6 +288,8 @@ export function formatCaseStep(step: CaseStep): string {
       return `前台应用为 ${step.packageName}`;
     case 'devtools':
       return `小程序自动化：${step.command}`;
+    case 'web':
+      return `网页自动化：${step.command}`;
     case 'sleep':
       return '等待片刻';
     case 'screenshot':

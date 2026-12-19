@@ -176,9 +176,9 @@ describe('phone tool registration', () => {
       adbKeyboardPackage: 'com.android.adbkeyboard',
     });
 
-    expect(tools).toHaveLength(61);
+    expect(tools).toHaveLength(65);
     for (const tool of tools) {
-      expect((tool as { name: string }).name).toMatch(/^(phone_|ios_|devtools_)/);
+      expect((tool as { name: string }).name).toMatch(/^(phone_|ios_|devtools_|web_)/);
     }
   });
 });

@@ -14,6 +14,8 @@ import { DevtoolsService } from './devtools.js';
 import { createDevtoolsTools } from './devtools-tools.js';
 import { MiniProgramCoverageService } from './mp-coverage.js';
 import { createMpCoverageTools } from './mp-coverage-tools.js';
+import { WebService } from './web.js';
+import { createWebTools } from './web-tools.js';
 import { DEVICE_INPUT_METHOD_POLICY, DEVICE_INPUT_METHOD_POLICY_SECTION } from './device-rules.js';
 import { PluginError, toToolError } from './errors.js';
 import { DeliverableService } from './deliverables.js';
@@ -78,6 +80,8 @@ export { IosWdaClient } from './ios-wda.js';
 export { createIosTools } from './ios-tools.js';
 export { DevtoolsService } from './devtools.js';
 export { createDevtoolsTools } from './devtools-tools.js';
+export { WebService, resolveWebBrowserPath, summarizeJsCoverage, runWebCaseStep } from './web.js';
+export { createWebTools } from './web-tools.js';
 export {
   MiniProgramCoverageService,
   instrumentMiniProgramProject,
@@ -316,7 +320,13 @@ export function apply(ctx: Context, config: Config) {
     getStore: () => runService.getStore(),
     dataDir: resolvedConfig.dataDir,
   });
-  runService = new RunService(adb, resolvedConfig, devtools, mpCoverage);
+  const web = new WebService({
+    dataDir: resolvedConfig.dataDir,
+    browserPath: resolvedConfig.webBrowserPath,
+    headless: resolvedConfig.webHeadless,
+    getStore: () => runService.getStore(),
+  });
+  runService = new RunService(adb, resolvedConfig, devtools, mpCoverage, web);
   const recorder = new CaseRecorder(resolvedConfig.casesDir);
   const defects = new DefectService(runService);
   const performance = new PerformanceService(adb, runService);
@@ -368,6 +378,7 @@ export function apply(ctx: Context, config: Config) {
     ...createIosTools(ios),
     ...createDevtoolsTools(devtools),
     ...createMpCoverageTools(mpCoverage),
+    ...createWebTools(web),
   ];
 
   for (const tool of tools) {
@@ -375,6 +386,7 @@ export function apply(ctx: Context, config: Config) {
   }
 
   ctx.effect(() => () => {
+    void web.close();
     void devtools.dispose();
     return runService.dispose();
   });

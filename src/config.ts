@@ -37,6 +37,10 @@ export interface Config {
   devtoolsCliPath: string;
   /** Default WeChat DevTools automation port used by devtools_launch. */
   devtoolsAutoPort: number;
+  /** Path to Chrome/Edge used for local web testing. Empty means auto-detect. */
+  webBrowserPath: string;
+  /** Run the web testing browser headless. */
+  webHeadless: boolean;
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -55,6 +59,8 @@ export const Config: Schema<Config> = Schema.object({
   iosWdaTimeoutMs: Schema.number().default(30000),
   devtoolsCliPath: Schema.string().default(''),
   devtoolsAutoPort: Schema.number().default(9420),
+  webBrowserPath: Schema.string().default(''),
+  webHeadless: Schema.boolean().default(true),
 });
 
 export interface ResolvedPhoneConfig {
@@ -73,6 +79,8 @@ export interface ResolvedPhoneConfig {
   iosWdaTimeoutMs: number;
   devtoolsCliPath: string;
   devtoolsAutoPort: number;
+  webBrowserPath: string;
+  webHeadless: boolean;
 }
 
 export function resolveDataDir(config: Partial<Config> = {}): string {
@@ -138,5 +146,7 @@ export function resolveConfig(config: Partial<Config> = {}): ResolvedPhoneConfig
     devtoolsAutoPort: Number.isInteger(config.devtoolsAutoPort) && (config.devtoolsAutoPort ?? 0) > 0
       ? Number(config.devtoolsAutoPort)
       : 9420,
+    webBrowserPath: config.webBrowserPath?.trim() ?? '',
+    webHeadless: config.webHeadless ?? true,
   };
 }

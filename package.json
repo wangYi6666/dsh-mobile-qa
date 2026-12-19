@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-qa",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "DSH Mobile QA - AI real-device testing plugin for DeepSeek Harness.",
   "license": "Apache-2.0",
   "type": "module",
@@ -84,6 +84,7 @@
     "mammoth": "^1.13.1",
     "miniprogram-automator": "0.13.0",
     "pdf-parse": "^2.4.5",
+    "playwright-core": "^1.66.1",
     "pngjs": "^7.0.0",
     "sql.js": "^1.17.0",
     "yaml": "^2.9.1",

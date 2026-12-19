@@ -13,7 +13,7 @@ Current status:
 - The Android real-device path has been validated on a Xiaomi 18 (Android 17 / HyperOS 4.0.6).
 - Windows OCR was validated on real Android screenshots and is integrated into the automatic `tapText` fallback chain.
 - iOS includes a WebDriverAgent client and status/screenshot/tap tools, but has not yet been validated on a real iOS device.
-- The repository is actively maintained; the current plugin version is `0.15.0`.
+- The repository is actively maintained; the current plugin version is `0.16.0`.
 
 Basic information:
 
@@ -141,7 +141,7 @@ Validated on a Xiaomi 18 (Android 17 / HyperOS 4.0.6) over WiFi:
 
 **Option A: release package (recommended for test users)**
 
-The maintainer generates `dsh-mobile-qa-0.15.0.tgz` with `pnpm pack --pack-destination dist` and uploads it to a Gitee or GitHub release. Download the tgz from a release, or use Option B if no release asset is available.
+The maintainer generates `dsh-mobile-qa-0.16.0.tgz` with `pnpm pack --pack-destination dist` and uploads it to a Gitee or GitHub release. Download the tgz from a release, or use Option B if no release asset is available.
 
 **Option B: build from source**
 
@@ -159,7 +159,7 @@ pnpm pack --pack-destination dist
 Install the package into a DSH profile:
 
 ```powershell
-dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.15.0.tgz
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.16.0.tgz
 ```
 
 > Replace `my-phone-qa` with your profile name, for example `desktop`. Some pnpm versions require `-w` and otherwise report `ERR_PNPM_ADDING_TO_ROOT`. After installation DSH appends `dsh-mobile-qa` to the profile's bundle list. The profile must include `@deepseek-ai/dsh-web-app` to display the "AI 真机测试" settings page. To use it in the current desktop DSH, install into the `desktop` profile and restart DSH. The `desktop` profile is managed exclusively by the Electron desktop app; a generic `dsh plugin` CLI may be refused with `profile "desktop" is managed exclusively by the Electron application`. In that case use the desktop **Plugins** page to install the local tgz, or use the desktop app's bundled CLI.

@@ -11,6 +11,7 @@ import {
 } from './cases.js';
 import type { ResolvedPhoneConfig } from './config.js';
 import { runDevtoolsCaseStep, type DevtoolsServiceApi } from './devtools.js';
+import { runWebCaseStep, type WebServiceApi } from './web.js';
 import { PluginError, isAbortError, toToolError, type ToolError } from './errors.js';
 import {
   evaluateCoverageThresholds,
@@ -123,6 +124,8 @@ function describeStep(step: CaseStep): string {
       return `Assert app ${step.packageName}`;
     case 'devtools':
       return `Mini program ${step.command}`;
+    case 'web':
+      return `Web ${step.command}`;
     case 'sleep':
       return `Sleep ${step.ms}ms`;
     case 'screenshot':
@@ -132,7 +135,11 @@ function describeStep(step: CaseStep): string {
 
 function caseRequiresDevice(testCase: TestCase): boolean {
   return testCase.steps.some(
-    (step) => step.action !== 'devtools' && step.action !== 'sleep' && step.action !== 'screenshot',
+    (step) =>
+      step.action !== 'devtools'
+      && step.action !== 'web'
+      && step.action !== 'sleep'
+      && step.action !== 'screenshot',
   );
 }
 
@@ -145,6 +152,7 @@ export class TestRunner {
     private readonly store: RunStore,
     private readonly devtools?: DevtoolsServiceApi,
     private readonly mpCoverage?: MiniProgramCoverageService,
+    private readonly web?: WebServiceApi,
   ) {}
 
   private async executeStepWithRetry(
@@ -334,6 +342,28 @@ export class TestRunner {
         }
         return { ...outcome, details };
       }
+      case 'web': {
+        if (!this.web) {
+          throw new PluginError('WEB_UNAVAILABLE', 'Web browser automation is not configured for this runner.');
+        }
+        const web = this.web;
+        const outcome = await runWebCaseStep(web, step);
+        const command = step.command.trim();
+        const details: Record<string, unknown> = { ...(outcome.details ?? {}), command };
+        if (command.startsWith('assert')) {
+          details.assertion = true;
+        }
+        try {
+          const [urlResult, titleResult] = await Promise.all([
+            web.runAction({ action: 'url' }),
+            web.runAction({ action: 'title' }),
+          ]);
+          details.pageSnapshot = { url: urlResult.result ?? null, title: titleResult.result ?? null };
+        } catch {
+          // The step may have closed the browser; the page snapshot is best effort.
+        }
+        return { ...outcome, details };
+      }
       case 'sleep': {
         await delay(step.ms, signal);
         return { message: `Slept ${step.ms}ms.` };
@@ -402,6 +432,24 @@ export class TestRunner {
     return evidence;
   }
 
+  private async captureWebFailureEvidence(signal: AbortSignal): Promise<EvidenceInput[]> {
+    const evidence: EvidenceInput[] = [];
+    if (signal.aborted || !this.web) return evidence;
+    try {
+      const outcome = await runWebCaseStep(this.web, {
+        action: 'web',
+        command: 'screenshot',
+        description: 'Failure screenshot',
+        retry: 0,
+        retryDelayMs: 250,
+      });
+      for (const entry of outcome.evidence ?? []) evidence.push(entry);
+    } catch {
+      // Ignore secondary failures.
+    }
+    return evidence;
+  }
+
   private async executeRun(
     testCase: TestCase,
     serial: string,
@@ -411,9 +459,10 @@ export class TestRunner {
     let status: 'passed' | 'failed' | 'cancelled' = 'passed';
     let runError: ToolError | undefined;
     const deviceRequired = caseRequiresDevice(testCase);
+    const usesWeb = testCase.steps.some((step) => step.action === 'web');
     const runtimeVariables: Record<string, string | number | boolean> = { ...testCase.variables };
     let coveragePlan: CoveragePlan | null = null;
-    if (testCase.coverage && testCase.coverage.collect !== false && !deviceRequired) {
+    if (testCase.coverage && testCase.coverage.collect !== false && !deviceRequired && !usesWeb) {
       try {
         coveragePlan = await this.prepareCoverage(testCase);
       } catch (error) {
@@ -492,7 +541,9 @@ export class TestRunner {
         const toolError = toToolError(error);
         const evidence = deviceRequired
           ? await this.captureFailureEvidence(serial, controller.signal)
-          : await this.captureDevtoolsFailureEvidence(controller.signal);
+          : usesWeb
+            ? await this.captureWebFailureEvidence(controller.signal)
+            : await this.captureDevtoolsFailureEvidence(controller.signal);
         await this.store.addStepResult({
           runId: run.id,
           stepIndex: index,
@@ -542,6 +593,21 @@ export class TestRunner {
             width: finalScreenshot.width,
             height: finalScreenshot.height,
           });
+        } else if (usesWeb && this.web) {
+          try {
+            const outcome = await runWebCaseStep(this.web, {
+              action: 'web',
+              command: 'screenshot',
+              description: 'Final web screenshot',
+              retry: 0,
+              retryDelayMs: 250,
+            });
+            for (const entry of outcome.evidence ?? []) {
+              await this.store.addEvidence(run.id, null, 'final-screenshot', entry.path);
+            }
+          } catch {
+            // Ignore secondary failures.
+          }
         } else if (this.devtools) {
           const outcome = await runDevtoolsCaseStep(this.devtools, {
             action: 'devtools',
@@ -690,7 +756,9 @@ export class TestRunner {
     try {
       serial = caseRequiresDevice(testCase)
         ? await this.adb.resolveSerial(options.serial, controller.signal)
-        : 'devtools';
+        : testCase.steps.some((step) => step.action === 'web')
+          ? 'web'
+          : 'devtools';
     } catch (error) {
       detachExternalAbort?.();
       throw error;
@@ -783,6 +851,7 @@ export class RunService {
     private readonly config: ResolvedPhoneConfig,
     private readonly devtools?: DevtoolsServiceApi,
     private readonly mpCoverage?: MiniProgramCoverageService,
+    private readonly web?: WebServiceApi,
   ) {}
 
   async getStore(): Promise<RunStore> {
@@ -798,7 +867,7 @@ export class RunService {
 
   async getRunner(): Promise<TestRunner> {
     const store = await this.getStore();
-    if (!this.runner) this.runner = new TestRunner(this.adb, store, this.devtools, this.mpCoverage);
+    if (!this.runner) this.runner = new TestRunner(this.adb, store, this.devtools, this.mpCoverage, this.web);
     return this.runner;
   }
 
