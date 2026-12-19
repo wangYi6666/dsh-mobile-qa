@@ -9,6 +9,7 @@ import {
   type TestCase,
 } from './cases.js';
 import type { ResolvedPhoneConfig } from './config.js';
+import { runDevtoolsCaseStep, type DevtoolsServiceApi } from './devtools.js';
 import { PluginError, isAbortError, toToolError, type ToolError } from './errors.js';
 import {
   RunStore,
@@ -89,11 +90,19 @@ function describeStep(step: CaseStep): string {
       return `Assert text "${step.text}"`;
     case 'assertApp':
       return `Assert app ${step.packageName}`;
+    case 'devtools':
+      return `Mini program ${step.command}`;
     case 'sleep':
       return `Sleep ${step.ms}ms`;
     case 'screenshot':
       return 'Capture screenshot';
   }
+}
+
+function caseRequiresDevice(testCase: TestCase): boolean {
+  return testCase.steps.some(
+    (step) => step.action !== 'devtools' && step.action !== 'sleep' && step.action !== 'screenshot',
+  );
 }
 
 export class TestRunner {
@@ -103,16 +112,22 @@ export class TestRunner {
   constructor(
     private readonly adb: PhoneAdbApi,
     private readonly store: RunStore,
+    private readonly devtools?: DevtoolsServiceApi,
   ) {}
 
-  private async executeStepWithRetry(step: CaseStep, serial: string, signal: AbortSignal): Promise<StepOutcome> {
+  private async executeStepWithRetry(
+    step: CaseStep,
+    serial: string,
+    deviceRequired: boolean,
+    signal: AbortSignal,
+  ): Promise<StepOutcome> {
     const retries = step.retry ?? 0;
     const attempts = 1 + retries;
     let lastError: unknown;
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
-        return await this.executeStep(step, serial, signal);
+        return await this.executeStep(step, serial, deviceRequired, signal);
       } catch (error) {
         if (isAbortError(error)) throw error;
         lastError = error;
@@ -122,7 +137,12 @@ export class TestRunner {
     throw lastError;
   }
 
-  private async executeStep(step: CaseStep, serial: string, signal: AbortSignal): Promise<StepOutcome> {
+  private async executeStep(
+    step: CaseStep,
+    serial: string,
+    deviceRequired: boolean,
+    signal: AbortSignal,
+  ): Promise<StepOutcome> {
     switch (step.action) {
       case 'startApp': {
         const result = await this.adb.startApp(serial, step.packageName, step.activity, signal);
@@ -251,11 +271,48 @@ export class TestRunner {
           await delay(pollMs, signal);
         }
       }
+      case 'devtools': {
+        if (!this.devtools) {
+          throw new PluginError(
+            'DEVTOOLS_UNAVAILABLE',
+            'WeChat DevTools automation is not configured for this runner.',
+          );
+        }
+        const devtools = this.devtools;
+        const outcome = await runDevtoolsCaseStep(devtools, step);
+        const command = step.command.trim();
+        const details: Record<string, unknown> = { ...(outcome.details ?? {}), command };
+        if (command === 'assertPage' || command === 'assertText' || command === 'assertData') {
+          details.assertion = true;
+        }
+        if (command !== 'disconnect') {
+          try {
+            const page = await devtools.runAction({ action: 'currentPage', includeData: true });
+            const result = page.result as Record<string, unknown> | null;
+            if (result && typeof result === 'object' && typeof result.path === 'string') {
+              details.pageSnapshot = { path: result.path, query: result.query, data: result.data };
+            }
+          } catch {
+            // The step may have closed the connection; the page snapshot is best effort.
+          }
+        }
+        return { ...outcome, details };
+      }
       case 'sleep': {
         await delay(step.ms, signal);
         return { message: `Slept ${step.ms}ms.` };
       }
       case 'screenshot': {
+        if (!deviceRequired && this.devtools) {
+          const outcome = await runDevtoolsCaseStep(this.devtools, {
+            action: 'devtools',
+            command: 'screenshot',
+            description: 'Capture mini program screenshot',
+            retry: 0,
+            retryDelayMs: 250,
+          });
+          return outcome;
+        }
         const result = await this.adb.screenshot(serial, signal);
         return {
           message: `Screenshot saved: ${result.path}`,
@@ -291,6 +348,24 @@ export class TestRunner {
     return evidence;
   }
 
+  private async captureDevtoolsFailureEvidence(signal: AbortSignal): Promise<EvidenceInput[]> {
+    const evidence: EvidenceInput[] = [];
+    if (signal.aborted || !this.devtools) return evidence;
+    try {
+      const outcome = await runDevtoolsCaseStep(this.devtools, {
+        action: 'devtools',
+        command: 'screenshot',
+        description: 'Failure screenshot',
+        retry: 0,
+        retryDelayMs: 250,
+      });
+      for (const entry of outcome.evidence ?? []) evidence.push(entry);
+    } catch {
+      // Ignore secondary failures.
+    }
+    return evidence;
+  }
+
   private async executeRun(
     testCase: TestCase,
     serial: string,
@@ -299,6 +374,7 @@ export class TestRunner {
   ): Promise<RunDetails> {
     let status: 'passed' | 'failed' | 'cancelled' = 'passed';
     let runError: ToolError | undefined;
+    const deviceRequired = caseRequiresDevice(testCase);
 
     for (let index = 0; index < testCase.steps.length; index += 1) {
       const step = testCase.steps[index] as CaseStep;
@@ -312,7 +388,7 @@ export class TestRunner {
       const startedMs = Date.now();
 
       try {
-        const outcome = await this.executeStepWithRetry(step, serial, controller.signal);
+        const outcome = await this.executeStepWithRetry(step, serial, deviceRequired, controller.signal);
         const endedAt = new Date().toISOString();
         await this.store.addStepResult({
           runId: run.id,
@@ -349,7 +425,9 @@ export class TestRunner {
         }
 
         const toolError = toToolError(error);
-        const evidence = await this.captureFailureEvidence(serial, controller.signal);
+        const evidence = deviceRequired
+          ? await this.captureFailureEvidence(serial, controller.signal)
+          : await this.captureDevtoolsFailureEvidence(controller.signal);
         await this.store.addStepResult({
           runId: run.id,
           stepIndex: index,
@@ -371,11 +449,24 @@ export class TestRunner {
 
     if (status === 'passed') {
       try {
-        const finalScreenshot = await this.adb.screenshot(serial, controller.signal);
-        await this.store.addEvidence(run.id, null, 'final-screenshot', finalScreenshot.path, {
-          width: finalScreenshot.width,
-          height: finalScreenshot.height,
-        });
+        if (deviceRequired) {
+          const finalScreenshot = await this.adb.screenshot(serial, controller.signal);
+          await this.store.addEvidence(run.id, null, 'final-screenshot', finalScreenshot.path, {
+            width: finalScreenshot.width,
+            height: finalScreenshot.height,
+          });
+        } else if (this.devtools) {
+          const outcome = await runDevtoolsCaseStep(this.devtools, {
+            action: 'devtools',
+            command: 'screenshot',
+            description: 'Final mini program screenshot',
+            retry: 0,
+            retryDelayMs: 250,
+          });
+          for (const entry of outcome.evidence ?? []) {
+            await this.store.addEvidence(run.id, null, 'final-screenshot', entry.path);
+          }
+        }
       } catch {
         // A final screenshot is helpful but must not fail a passing run.
       }
@@ -416,7 +507,9 @@ export class TestRunner {
 
     let serial: string;
     try {
-      serial = await this.adb.resolveSerial(options.serial, controller.signal);
+      serial = caseRequiresDevice(resolved)
+        ? await this.adb.resolveSerial(options.serial, controller.signal)
+        : 'devtools';
     } catch (error) {
       detachExternalAbort?.();
       throw error;
@@ -507,6 +600,7 @@ export class RunService {
   constructor(
     private readonly adb: PhoneAdbApi,
     private readonly config: ResolvedPhoneConfig,
+    private readonly devtools?: DevtoolsServiceApi,
   ) {}
 
   async getStore(): Promise<RunStore> {
@@ -522,7 +616,7 @@ export class RunService {
 
   async getRunner(): Promise<TestRunner> {
     const store = await this.getStore();
-    if (!this.runner) this.runner = new TestRunner(this.adb, store);
+    if (!this.runner) this.runner = new TestRunner(this.adb, store, this.devtools);
     return this.runner;
   }
 

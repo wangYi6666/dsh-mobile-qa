@@ -385,7 +385,29 @@ async function writeSummaryDocx(
     }
   }
 
-  children.push(new Paragraph({ text: '4. 测试结论', heading: HeadingLevel.HEADING_1 }));
+  children.push(new Paragraph({ text: '4. 小程序白盒', heading: HeadingLevel.HEADING_1 }));
+  const mpRuns = input.runs.filter(
+    (run) => run.serial === 'devtools' || run.steps.some((step) => step.action === 'devtools'),
+  );
+  if (mpRuns.length === 0) {
+    await addDocumentParagraphs(children, ['本次未包含微信开发者工具小程序自动化记录。']);
+  } else {
+    const mpSteps = mpRuns.flatMap((run) => run.steps);
+    const assertionSteps = mpSteps.filter(
+      (step) => (step.details as Record<string, unknown> | undefined)?.assertion === true,
+    );
+    const passedAssertions = assertionSteps.filter((step) => step.status === 'passed').length;
+    await addDocumentParagraphs(children, [
+      `小程序自动化执行记录：${mpRuns.length} 条`,
+      `步骤总数：${mpSteps.length}`,
+      `断言数量：${assertionSteps.length}（通过 ${passedAssertions}）`,
+      ...mpRuns.map(
+        (run) => `${run.caseName}：${run.status === 'passed' ? '通过' : '未通过'}，${run.steps.length} 步，证据 ${run.evidence.length} 项`,
+      ),
+    ]);
+  }
+
+  children.push(new Paragraph({ text: '5. 测试结论', heading: HeadingLevel.HEADING_1 }));
   let conclusion = '本次测试执行记录全部通过。';
   if (input.runs.length === 0) {
     conclusion = '本次未包含测试执行记录，仅整理测试计划与测试用例。';
@@ -616,6 +638,36 @@ async function writeCoverageWorkbook(filePath: string, snapshots: CoverageSnapsh
       branchPct: snapshot.branches.pct,
     })),
   );
+  const detailRows: Array<Record<string, string | number>> = [];
+  for (const snapshot of snapshots) {
+    for (const file of snapshot.details ?? []) {
+      detailRows.push({
+        snapshotId: snapshot.id,
+        projectName: snapshot.projectName,
+        file: file.file,
+        lines: `${file.lines.covered}/${file.lines.total} (${file.lines.pct}%)`,
+        statements: `${file.statements.covered}/${file.statements.total} (${file.statements.pct}%)`,
+        functions: `${file.functions.covered}/${file.functions.total} (${file.functions.pct}%)`,
+        branches: `${file.branches.covered}/${file.branches.total} (${file.branches.pct}%)`,
+      });
+    }
+  }
+  if (detailRows.length > 0) {
+    addSheet(
+      workbook,
+      '文件覆盖率明细',
+      [
+        { header: '快照ID', key: 'snapshotId', width: 10 },
+        { header: '项目', key: 'projectName', width: 22 },
+        { header: '文件', key: 'file', width: 46 },
+        { header: '行覆盖', key: 'lines', width: 18 },
+        { header: '语句覆盖', key: 'statements', width: 18 },
+        { header: '函数覆盖', key: 'functions', width: 18 },
+        { header: '分支覆盖', key: 'branches', width: 18 },
+      ],
+      detailRows,
+    );
+  }
   await workbook.xlsx.writeFile(filePath);
 }
 
@@ -986,6 +1038,125 @@ export class DeliverableService {
     await workbook.xlsx.writeFile(filePath);
   }
 
+  private async writeMiniProgramWorkbook(filePath: string, runs: RunDetails[]): Promise<void> {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'dsh-mobile-qa';
+    workbook.created = new Date();
+    const assertionCount = (run: RunDetails) =>
+      run.steps.filter((step) => (step.details as Record<string, unknown> | undefined)?.assertion === true);
+
+    const runRows = runs.map((run) => {
+      const assertions = assertionCount(run);
+      return {
+        runId: run.id,
+        caseId: run.caseId,
+        caseName: run.caseName,
+        status: runStatusLabel(run.status),
+        startedAt: run.startedAt,
+        endedAt: run.endedAt ?? '',
+        totalSteps: run.totalSteps,
+        passedSteps: run.passedSteps,
+        failedSteps: run.failedSteps,
+        assertions: assertions.length,
+        passedAssertions: assertions.filter((step) => step.status === 'passed').length,
+        evidence: run.evidence.length,
+      };
+    });
+    addSheet(
+      workbook,
+      '小程序运行',
+      [
+        { header: '执行记录', key: 'runId', width: 34 },
+        { header: '用例编号', key: 'caseId', width: 18 },
+        { header: '用例名称', key: 'caseName', width: 32 },
+        { header: '结果', key: 'status', width: 10 },
+        { header: '开始时间', key: 'startedAt', width: 24 },
+        { header: '结束时间', key: 'endedAt', width: 24 },
+        { header: '总步骤', key: 'totalSteps', width: 10 },
+        { header: '通过步骤', key: 'passedSteps', width: 10 },
+        { header: '失败步骤', key: 'failedSteps', width: 10 },
+        { header: '断言数', key: 'assertions', width: 10 },
+        { header: '通过断言', key: 'passedAssertions', width: 10 },
+        { header: '证据数', key: 'evidence', width: 10 },
+      ],
+      runRows,
+    );
+
+    const stepRows: Array<Record<string, string | number>> = [];
+    const snapshotRows: Array<Record<string, string | number>> = [];
+    for (const run of runs) {
+      for (const step of run.steps) {
+        const details = (step.details ?? {}) as Record<string, unknown>;
+        const command = typeof details.command === 'string' ? details.command : '';
+        const pageSnapshot = details.pageSnapshot as Record<string, unknown> | undefined;
+        const page = pageSnapshot && typeof pageSnapshot === 'object' ? pageSnapshot : undefined;
+        stepRows.push({
+          runId: run.id,
+          caseId: run.caseId,
+          caseName: run.caseName,
+          step: step.stepIndex + 1,
+          command,
+          description: step.description ?? '',
+          assertion: details.assertion === true ? '是' : '否',
+          status: stepStatusLabel(step.status),
+          message: step.message ?? '',
+          page: page && typeof page.path === 'string' ? page.path : '',
+          evidence: step.evidence.map((entry) => entry.path).join('\n'),
+        });
+        if (page) {
+          const data = page.data;
+          const dataText = data === undefined ? '' : JSON.stringify(data);
+          snapshotRows.push({
+            runId: run.id,
+            caseId: run.caseId,
+            caseName: run.caseName,
+            step: step.stepIndex + 1,
+            command,
+            description: step.description ?? '',
+            page: typeof page.path === 'string' ? page.path : '',
+            query: JSON.stringify(page.query ?? null),
+            data: dataText.length > 8000 ? `${dataText.slice(0, 8000)}…` : dataText,
+          });
+        }
+      }
+    }
+    addSheet(
+      workbook,
+      '断言与步骤',
+      [
+        { header: '执行记录', key: 'runId', width: 34 },
+        { header: '用例编号', key: 'caseId', width: 18 },
+        { header: '用例名称', key: 'caseName', width: 30 },
+        { header: '步骤', key: 'step', width: 8 },
+        { header: '命令', key: 'command', width: 16 },
+        { header: '步骤描述', key: 'description', width: 36 },
+        { header: '断言', key: 'assertion', width: 8 },
+        { header: '结果', key: 'status', width: 10 },
+        { header: '结果信息', key: 'message', width: 48 },
+        { header: '页面路径', key: 'page', width: 30 },
+        { header: '证据', key: 'evidence', width: 46 },
+      ],
+      stepRows,
+    );
+    addSheet(
+      workbook,
+      '页面数据快照',
+      [
+        { header: '执行记录', key: 'runId', width: 34 },
+        { header: '用例编号', key: 'caseId', width: 18 },
+        { header: '用例名称', key: 'caseName', width: 30 },
+        { header: '步骤', key: 'step', width: 8 },
+        { header: '命令', key: 'command', width: 16 },
+        { header: '步骤描述', key: 'description', width: 36 },
+        { header: '页面路径', key: 'page', width: 30 },
+        { header: '页面参数', key: 'query', width: 30 },
+        { header: '页面数据', key: 'data', width: 80 },
+      ],
+      snapshotRows,
+    );
+    await workbook.xlsx.writeFile(filePath);
+  }
+
   private async copyCases(casesDir: string, caseFiles: string[], packageDir: string): Promise<string[]> {
     const copied: string[] = [];
     for (const file of caseFiles) {
@@ -1096,6 +1267,14 @@ export class DeliverableService {
         await writeCoverageWorkbook(filePath, coverageSnapshots);
       });
     }
+    const miniProgramRuns = runs.filter(
+      (run) => run.serial === 'devtools' || run.steps.some((step) => step.action === 'devtools'),
+    );
+    if (miniProgramRuns.length > 0) {
+      await writeTracked('12_小程序白盒记录.xlsx', async (filePath) => {
+        await this.writeMiniProgramWorkbook(filePath, miniProgramRuns);
+      });
+    }
 
     for (const copied of await this.copyCases(this.config.casesDir, caseFiles, packageDir)) {
       files.push(copied);
@@ -1125,6 +1304,9 @@ export class DeliverableService {
         : []),
       ...(coverageSnapshots.length > 0
         ? ['- `10_白盒覆盖率报告.docx`：白盒覆盖率报告', '- `11_白盒覆盖率数据.xlsx`：白盒覆盖率数据']
+        : []),
+      ...(runs.some((run) => run.serial === 'devtools' || run.steps.some((step) => step.action === 'devtools'))
+        ? ['- `12_小程序白盒记录.xlsx`：小程序白盒记录（运行记录、断言与步骤、页面数据快照）']
         : []),
       '- `07_自动化脚本/`：YAML 用例',
       ...(input.includeEvidence !== false ? ['- `evidence/`：测试证据'] : []),

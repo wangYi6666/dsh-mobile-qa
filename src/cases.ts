@@ -90,6 +90,34 @@ const stepSchema = z.discriminatedUnion('action', [
   z
     .object({
       ...commonShape,
+      action: z.literal('devtools'),
+      command: z.string().min(1),
+      projectPath: z.string().optional(),
+      cliPath: z.string().optional(),
+      wsEndpoint: z.string().optional(),
+      autoPort: nonNegativeInt.optional(),
+      auto: z.boolean().optional(),
+      selector: z.string().optional(),
+      index: nonNegativeInt.optional(),
+      value: z.string().optional(),
+      text: z.string().optional(),
+      url: z.string().optional(),
+      navigateType: z.enum(['navigateTo', 'redirectTo', 'reLaunch', 'switchTab', 'navigateBack']).optional(),
+      script: z.string().optional(),
+      argsJson: z.string().optional(),
+      method: z.string().optional(),
+      resultJson: z.string().optional(),
+      dataPath: z.string().optional(),
+      includeWxml: z.boolean().optional(),
+      includeData: z.boolean().optional(),
+      all: z.boolean().optional(),
+      trustProject: z.boolean().optional(),
+      ms: z.number().int().min(0).max(120_000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...commonShape,
       action: z.literal('sleep'),
       ms: z.number().int().min(0).max(120_000),
     })
@@ -213,6 +241,8 @@ export function formatCaseStep(step: CaseStep): string {
       return `页面出现文本「${step.text}」`;
     case 'assertApp':
       return `前台应用为 ${step.packageName}`;
+    case 'devtools':
+      return `小程序自动化：${step.command}`;
     case 'sleep':
       return '等待片刻';
     case 'screenshot':

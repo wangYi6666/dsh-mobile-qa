@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { PhoneAdbApi } from '../src/adb.js';
 import { parseCaseYaml } from '../src/cases.js';
+import type { DevtoolsServiceApi } from '../src/devtools.js';
 import { TestRunner } from '../src/runner.js';
 import { RunStore } from '../src/store.js';
 
@@ -287,5 +288,131 @@ steps:
     // Prevent leaked active run from the test.
     const runs = await store.listRuns(1);
     if (runs[0]) await runner.cancelRun(runs[0].id);
+  });
+
+  it('runs a devtools-only case without an Android device', async () => {
+    const state = {
+      page: 'pages/login/login',
+      disconnectCount: 0,
+      actions: [] as string[],
+    };
+    const devtools: DevtoolsServiceApi = {
+      async launch() {
+        return { projectPath: 'D:/mini', autoPort: 9420, cliPath: 'cli', currentPage: state.page, pageStack: [state.page] };
+      },
+      async connect() {
+        return { projectPath: '', autoPort: 9420, cliPath: '', currentPage: state.page, pageStack: [state.page] };
+      },
+      async disconnect() {
+        state.disconnectCount += 1;
+      },
+      async runAction(input) {
+        state.actions.push(input.action);
+        switch (input.action) {
+          case 'currentPage':
+            return { action: 'currentPage', result: { path: state.page, query: {} } };
+          case 'pageStack':
+            return { action: 'pageStack', result: { pages: [state.page] } };
+          case 'query':
+            return { action: 'query', result: { count: 1, elements: [{ tagName: 'button', text: '手机号快捷登录' }] } };
+          case 'pageData':
+            return { action: 'pageData', result: false };
+          case 'tap':
+            state.page = 'pages/agreement/agreement';
+            return { action: 'tap', result: { tapped: true, page: state.page } };
+          case 'navigate':
+            state.page = 'pages/login/login';
+            return { action: 'navigate', result: { page: state.page } };
+          case 'screenshot':
+            return { action: 'screenshot', result: { path: 'D:/evidence/mp.png' }, evidence: 'D:/evidence/mp.png' };
+          default:
+            return { action: input.action, result: null };
+        }
+      },
+    };
+    const miniCase = parseCaseYaml(`
+id: TC-MP-001
+name: mini program smoke
+steps:
+  - action: devtools
+    command: launch
+    projectPath: D:/mini
+  - action: devtools
+    command: assertPage
+    url: pages/login/login
+  - action: devtools
+    command: assertText
+    selector: .actions button
+    text: 手机号快捷登录
+  - action: devtools
+    command: tap
+    selector: .agreement .link
+  - action: devtools
+    command: assertPage
+    url: pages/agreement/agreement
+  - action: devtools
+    command: navigate
+    navigateType: navigateBack
+  - action: devtools
+    command: assertData
+    dataPath: loading
+    value: "false"
+  - action: screenshot
+  - action: devtools
+    command: disconnect
+`);
+    const store = await RunStore.open(tempStorePath());
+    const runner = new TestRunner(makeFakeAdb(), store, devtools);
+    const result = await runner.runCase(miniCase);
+
+    expect(result.status).toBe('passed');
+    expect(result.serial).toBe('devtools');
+    expect(result.executedSteps).toBe(9);
+    expect(result.steps.every((step) => step.status === 'passed')).toBe(true);
+    expect(state.disconnectCount).toBe(1);
+    expect(state.actions).toContain('query');
+    expect(result.evidence.some((entry) => entry.kind === 'devtools-screenshot')).toBe(true);
+    const assertStep = result.steps[1];
+    expect(assertStep?.details?.command).toBe('assertPage');
+    expect(assertStep?.details?.assertion).toBe(true);
+    expect((assertStep?.details?.pageSnapshot as { path?: string } | undefined)?.path).toBe('pages/login/login');
+  });
+
+  it('fails a devtools assertion and captures a mini program screenshot', async () => {
+    const devtools: DevtoolsServiceApi = {
+      async launch() {
+        return { projectPath: 'D:/mini', autoPort: 9420, cliPath: 'cli', currentPage: 'pages/login/login', pageStack: [] };
+      },
+      async connect() {
+        return { projectPath: '', autoPort: 9420, cliPath: '', currentPage: '', pageStack: [] };
+      },
+      async disconnect() {},
+      async runAction(input) {
+        if (input.action === 'query') {
+          return { action: 'query', result: { count: 1, elements: [{ tagName: 'button', text: '取消登录' }] } };
+        }
+        if (input.action === 'screenshot') {
+          return { action: 'screenshot', result: { path: 'D:/evidence/mp-fail.png' }, evidence: 'D:/evidence/mp-fail.png' };
+        }
+        return { action: input.action, result: null };
+      },
+    };
+    const failingCase = parseCaseYaml(`
+id: TC-MP-002
+name: missing button text
+steps:
+  - action: devtools
+    command: assertText
+    selector: .actions button
+    text: 不存在的按钮
+    timeoutMs: 300
+`);
+    const store = await RunStore.open(tempStorePath());
+    const runner = new TestRunner(makeFakeAdb(), store, devtools);
+    const result = await runner.runCase(failingCase);
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.code).toBe('DEVTOOLS_TEXT_NOT_FOUND');
+    expect(result.evidence.some((entry) => entry.kind === 'devtools-screenshot')).toBe(true);
   });
 });

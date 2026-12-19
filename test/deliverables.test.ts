@@ -103,7 +103,46 @@ async function createStoreWithRuns(baseDir: string) {
     error: { code: 'TEXT_NOT_FOUND', message: 'Text "成功" was not found.' },
   });
 
-  return { passedRun, failedRun, evidenceFile };
+  const miniRun = await store.createRun({
+    caseId: 'TC-ONE',
+    caseName: '已有用例',
+    serial: 'devtools',
+    totalSteps: 2,
+    metadata: { priority: 'P1', type: 'functional' },
+  });
+  await store.addStepResult({
+    runId: miniRun.id,
+    stepIndex: 0,
+    action: 'devtools',
+    description: '确认登录页',
+    status: 'passed',
+    startedAt: '2026-12-18T00:00:07.000Z',
+    endedAt: '2026-12-18T00:00:08.000Z',
+    durationMs: 1000,
+    message: 'Page is pages/login/login.',
+    details: {
+      command: 'assertPage',
+      assertion: true,
+      pageSnapshot: { path: 'pages/login/login', query: {}, data: { loading: false } },
+    },
+  });
+  await store.addStepResult({
+    runId: miniRun.id,
+    stepIndex: 1,
+    action: 'devtools',
+    description: '点击用户协议',
+    status: 'passed',
+    startedAt: '2026-12-18T00:00:08.000Z',
+    endedAt: '2026-12-18T00:00:09.000Z',
+    durationMs: 1000,
+    details: {
+      command: 'tap',
+      pageSnapshot: { path: 'pages/agreement/agreement', query: { type: 'user' }, data: {} },
+    },
+  });
+  await store.finishRun({ runId: miniRun.id, status: 'passed', endedAt: '2026-12-18T00:00:10.000Z' });
+
+  return { passedRun, failedRun, miniRun, evidenceFile };
 }
 
 describe('DeliverableService', () => {
@@ -114,7 +153,7 @@ describe('DeliverableService', () => {
     mkdirSync(casesDir, { recursive: true });
     writeFileSync(path.join(casesDir, 'one.yaml'), caseOne);
     writeFileSync(path.join(casesDir, 'two.yaml'), caseTwo);
-    const { passedRun, failedRun, evidenceFile } = await createStoreWithRuns(baseDir);
+    const { passedRun, failedRun, miniRun, evidenceFile } = await createStoreWithRuns(baseDir);
     const store = await RunStore.open(path.join(baseDir, 'runs.sqlite'));
 
     const runApi = {
@@ -171,6 +210,12 @@ describe('DeliverableService', () => {
           functions: { total: 2, covered: 1, pct: 50 },
           branches: { total: 4, covered: 2, pct: 50 },
         },
+        'src/index.js': {
+          lines: { total: 10, covered: 8, pct: 80 },
+          statements: { total: 10, covered: 8, pct: 80 },
+          functions: { total: 2, covered: 1, pct: 50 },
+          branches: { total: 4, covered: 2, pct: 50 },
+        },
       }),
     );
     const coverageService = new CoverageService({ getStore: async () => store });
@@ -187,7 +232,7 @@ describe('DeliverableService', () => {
     const result = await service.generate({
       projectName: '示例项目',
       version: 'v1.2.3',
-      runIds: [passedRun.id, failedRun.id],
+      runIds: [passedRun.id, failedRun.id, miniRun.id],
       includeEvidence: true,
       outputName: 'demo-delivery',
     });
@@ -195,7 +240,7 @@ describe('DeliverableService', () => {
     expect(result.packageDir).toContain('demo-delivery');
     expect(result.summary).toMatchObject({
       caseCount: 2,
-      runCount: 2,
+      runCount: 3,
       defectCandidateCount: 1,
       performanceSampleCount: 1,
       requirementCount: 2,
@@ -214,6 +259,7 @@ describe('DeliverableService', () => {
       '09_性能采样数据.xlsx',
       '10_白盒覆盖率报告.docx',
       '11_白盒覆盖率数据.xlsx',
+      '12_小程序白盒记录.xlsx',
       'README.md',
       'manifest.json',
       '07_自动化脚本/cases/one.yaml',
@@ -238,8 +284,8 @@ describe('DeliverableService', () => {
     const executionWorkbook = new ExcelJS.Workbook();
     await executionWorkbook.xlsx.readFile(path.join(result.packageDir, '03_测试执行记录.xlsx'));
     expect(executionWorkbook.worksheets.map((sheet) => sheet.name)).toEqual(['运行汇总', '步骤明细']);
-    expect(executionWorkbook.getWorksheet('运行汇总')?.rowCount).toBe(3);
-    expect(executionWorkbook.getWorksheet('步骤明细')?.rowCount).toBe(4);
+    expect(executionWorkbook.getWorksheet('运行汇总')?.rowCount).toBe(4);
+    expect(executionWorkbook.getWorksheet('步骤明细')?.rowCount).toBe(6);
 
     const defectWorkbook = new ExcelJS.Workbook();
     await defectWorkbook.xlsx.readFile(path.join(result.packageDir, '04_缺陷清单.xlsx'));
@@ -260,6 +306,17 @@ describe('DeliverableService', () => {
     const coverageWorkbook = new ExcelJS.Workbook();
     await coverageWorkbook.xlsx.readFile(path.join(result.packageDir, '11_白盒覆盖率数据.xlsx'));
     expect(coverageWorkbook.getWorksheet('覆盖率汇总')?.rowCount).toBe(2);
+    expect(coverageWorkbook.getWorksheet('文件覆盖率明细')?.rowCount).toBe(2);
+    expect(coverageWorkbook.getWorksheet('文件覆盖率明细')?.getRow(2).getCell(3).value).toBe('src/index.js');
+
+    const miniWorkbook = new ExcelJS.Workbook();
+    await miniWorkbook.xlsx.readFile(path.join(result.packageDir, '12_小程序白盒记录.xlsx'));
+    expect(miniWorkbook.worksheets.map((sheet) => sheet.name)).toEqual(['小程序运行', '断言与步骤', '页面数据快照']);
+    expect(miniWorkbook.getWorksheet('小程序运行')?.rowCount).toBe(2);
+    expect(miniWorkbook.getWorksheet('断言与步骤')?.rowCount).toBe(3);
+    expect(miniWorkbook.getWorksheet('断言与步骤')?.getRow(2).getCell(6).value).toBe('确认登录页');
+    expect(miniWorkbook.getWorksheet('页面数据快照')?.rowCount).toBe(3);
+    expect(miniWorkbook.getWorksheet('页面数据快照')?.getRow(3).getCell(7).value).toBe('pages/agreement/agreement');
 
     const summary = JSON.parse(await readFile(path.join(result.packageDir, 'manifest.json'), 'utf8')) as {
       caseCount: number;

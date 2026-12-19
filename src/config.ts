@@ -33,6 +33,10 @@ export interface Config {
   iosWdaBaseUrl: string;
   /** Timeout for WebDriverAgent HTTP requests in milliseconds. */
   iosWdaTimeoutMs: number;
+  /** Path to the WeChat DevTools cli (cli.bat on Windows, cli on macOS). Empty means auto-detect. */
+  devtoolsCliPath: string;
+  /** Default WeChat DevTools automation port used by devtools_launch. */
+  devtoolsAutoPort: number;
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -49,6 +53,8 @@ export const Config: Schema<Config> = Schema.object({
   tapTextCacheTtlMs: Schema.number().default(1800000),
   iosWdaBaseUrl: Schema.string().default('http://127.0.0.1:8100'),
   iosWdaTimeoutMs: Schema.number().default(30000),
+  devtoolsCliPath: Schema.string().default(''),
+  devtoolsAutoPort: Schema.number().default(9420),
 });
 
 export interface ResolvedPhoneConfig {
@@ -65,6 +71,8 @@ export interface ResolvedPhoneConfig {
   tapTextCacheTtlMs: number;
   iosWdaBaseUrl: string;
   iosWdaTimeoutMs: number;
+  devtoolsCliPath: string;
+  devtoolsAutoPort: number;
 }
 
 export function resolveDataDir(config: Partial<Config> = {}): string {
@@ -126,5 +134,9 @@ export function resolveConfig(config: Partial<Config> = {}): ResolvedPhoneConfig
     iosWdaTimeoutMs: Number.isFinite(config.iosWdaTimeoutMs) && (config.iosWdaTimeoutMs ?? 0) > 0
       ? Number(config.iosWdaTimeoutMs)
       : 30000,
+    devtoolsCliPath: config.devtoolsCliPath?.trim() ?? '',
+    devtoolsAutoPort: Number.isInteger(config.devtoolsAutoPort) && (config.devtoolsAutoPort ?? 0) > 0
+      ? Number(config.devtoolsAutoPort)
+      : 9420,
   };
 }

@@ -2,7 +2,13 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { PluginError } from './errors.js';
-import type { CoverageFilter, CoverageMetric, CoverageSnapshot, RunStore } from './store.js';
+import type {
+  CoverageFileCoverage,
+  CoverageFilter,
+  CoverageMetric,
+  CoverageSnapshot,
+  RunStore,
+} from './store.js';
 
 const metricSchema = z.object({
   total: z.number(),
@@ -38,6 +44,7 @@ export interface ParsedCoverageSummary {
   functions: CoverageMetric;
   branches: CoverageMetric;
   fileCount: number;
+  details: CoverageFileCoverage[];
 }
 
 export function parseCoverageSummary(content: string): ParsedCoverageSummary {
@@ -59,6 +66,27 @@ export function parseCoverageSummary(content: string): ParsedCoverageSummary {
     );
   }
   const total = parsed.data.total;
+  const details: CoverageFileCoverage[] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === 'total' || !value || typeof value !== 'object') continue;
+    const entry = value as Record<string, unknown>;
+    const readMetric = (name: string): CoverageMetric | null => {
+      const metric = entry[name];
+      if (!metric || typeof metric !== 'object') return null;
+      const record = metric as Record<string, unknown>;
+      if (typeof record.total !== 'number' || typeof record.covered !== 'number' || typeof record.pct !== 'number') {
+        return null;
+      }
+      return { total: record.total, covered: record.covered, pct: record.pct };
+    };
+    const lines = readMetric('lines');
+    const statements = readMetric('statements');
+    const functions = readMetric('functions');
+    const branches = readMetric('branches');
+    if (!lines || !statements || !functions || !branches) continue;
+    details.push({ file: key, lines, statements, functions, branches });
+  }
+  details.sort((left, right) => left.file.localeCompare(right.file));
   const fileCount = Object.keys(raw as Record<string, unknown>).filter((key) => key !== 'total').length;
   return {
     lines: total.lines,
@@ -66,6 +94,7 @@ export function parseCoverageSummary(content: string): ParsedCoverageSummary {
     functions: total.functions,
     branches: total.branches,
     fileCount,
+    details,
   };
 }
 

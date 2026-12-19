@@ -119,4 +119,20 @@ steps:
     expect(caseExpectedResults({ ...testCase, steps: testCase.steps.filter((step) => step.action === 'assertText') }))
       .toContain('页面出现文本「结果」');
   });
+
+  it('parses and formats devtools steps', () => {
+    const testCase = parseCaseYaml(`
+id: TC-MP-DOC
+name: mini program step
+steps:
+  - action: devtools
+    command: assertText
+    selector: .actions button
+    text: 手机号快捷登录
+    description: 确认登录按钮文案
+    expected: 登录页存在“手机号快捷登录”按钮
+`);
+    expect(formatCaseTestSteps(testCase.steps)).toBe('1. 确认登录按钮文案');
+    expect(caseExpectedResults(testCase)).toContain('登录页存在“手机号快捷登录”按钮');
+  });
 });

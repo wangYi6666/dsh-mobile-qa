@@ -42,6 +42,22 @@ describe('coverage parsing', () => {
       functions: { total: 20, covered: 15, skipped: 5, pct: 75 },
       branches: { total: 40, covered: 20, skipped: 20, pct: 50 },
       fileCount: 2,
+      details: [
+        {
+          file: 'miniprogram/pages/index.js',
+          lines: { total: 50, covered: 40, pct: 80 },
+          statements: { total: 60, covered: 45, pct: 75 },
+          functions: { total: 10, covered: 8, pct: 80 },
+          branches: { total: 20, covered: 10, pct: 50 },
+        },
+        {
+          file: 'miniprogram/utils/calc.js',
+          lines: { total: 50, covered: 40, pct: 80 },
+          statements: { total: 60, covered: 45, pct: 75 },
+          functions: { total: 10, covered: 7, pct: 70 },
+          branches: { total: 20, covered: 10, pct: 50 },
+        },
+      ],
     });
   });
 

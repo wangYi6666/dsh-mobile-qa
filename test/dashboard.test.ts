@@ -229,6 +229,6 @@ describe('DashboardService', () => {
       ok: false,
       error: { code: 'TASK_ACTION_INVALID_RUN_ID' },
     });
-    expect(tools.length).toBe(52);
+    expect(tools.length).toBe(60);
   });
 });

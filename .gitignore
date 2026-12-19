@@ -10,3 +10,5 @@ coverage/
 .vitest/
 # Local environment diagnostics (ACL repair backups/reports)
 acl-repair/
+# Local test artifacts
+testFile/

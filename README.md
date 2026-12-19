@@ -356,6 +356,8 @@ dsh --profile ai-phone-qa-test --dump-config
     tapTextCacheTtlMs: 1800000
     iosWdaBaseUrl: 'http://127.0.0.1:8100'
     iosWdaTimeoutMs: 30000
+    devtoolsCliPath: ''
+    devtoolsAutoPort: 9420
 ```
 
 所有配置字段：
@@ -375,6 +377,8 @@ dsh --profile ai-phone-qa-test --dump-config
 | `tapTextCacheTtlMs` | `1800000` | 缓存最大年龄，默认 30 分钟 |
 | `iosWdaBaseUrl` | `http://127.0.0.1:8100` | 外部启动的 WebDriverAgent HTTP 地址 |
 | `iosWdaTimeoutMs` | `30000` | WebDriverAgent 请求超时时间 |
+| `devtoolsCliPath` | 空 | 微信开发者工具 CLI 路径（Windows 为 `cli.bat`，macOS 为 `cli`）；为空时自动查找常见安装路径和各磁盘根目录 |
+| `devtoolsAutoPort` | `9420` | 微信开发者工具自动化端口默认值 |
 
 ## 真机接入
 
@@ -535,6 +539,19 @@ phone_run_case_multi({
 | `phone_list_coverage` | 查询持久化覆盖率快照 |
 | `phone_run_project_tests` | 执行项目 `package.json` 中已定义的测试脚本并持久化结果 |
 | `phone_list_project_test_runs` | 查询持久化白盒测试运行 |
+
+微信开发者工具（小程序自动化）工具：
+
+| 工具 | 用途 |
+|---|---|
+| `devtools_status` | 查看开发者工具 CLI 检测、自动化连接、项目和页面状态 |
+| `devtools_launch` | 启动/复用小程序自动化会话并连接 |
+| `devtools_connect` | 连接已开启的自动化端口（WebSocket 端点） |
+| `devtools_remote` | 真机调试：默认自动连接手机（自动真机调试），可回退二维码并等待扫码连接 |
+| `devtools_coverage_prepare` | 为小程序源码生成插桩副本（Istanbul，行/分支级覆盖率） |
+| `devtools_coverage_collect` | 采集插桩副本运行时覆盖率并保存快照（含按文件明细） |
+| `devtools_disconnect` | 断开自动化连接 |
+| `devtools_action` | 操作小程序页面：查询元素、点击、输入、导航、读页面数据、求值、mock wx API、截图等 |
 
 ## 用例示例和运行
 
@@ -700,6 +717,112 @@ Content-Type: application/json
 
 当前任务中心已读取 SQLite、本地交付目录和 ADB 设备状态，并提供无线调试配对、连接、设备断开和运行取消按钮；任务启动/停止按钮和实时日志流尚未实现。页面仍保留快速开始说明。
 
+## 微信开发者工具自动化（小程序白盒）
+
+通过官方 `miniprogram-automator` 驱动 PC 微信开发者工具，在模拟器里直接操作小程序页面：能读取 WXML 元素、页面数据和页面栈，执行源码函数，调用或 mock `wx` API，并截图留证。
+
+前置条件：
+
+- 安装并登录微信开发者工具，在「设置 → 安全设置」中打开服务端口。
+- 小程序源码可在开发者工具中正常编译打开（项目目录需包含 `project.config.json`）。
+- 启动自动化时会执行 `cli.bat auto --project <源码目录> --auto-port <端口>`；首次可能需要信任项目/登录。
+
+使用方式：
+
+```text
+devtools_status({})
+devtools_launch({ projectPath: "D:/mini-YiDao", autoPort: 9420 })
+devtools_action({ action: "currentPage", includeData: true })
+devtools_action({ action: "query", selector: "button" })
+devtools_action({ action: "tap", selector: ".agreement .link" })
+devtools_action({ action: "pageData", dataPath: "loading" })
+devtools_action({ action: "evaluate", script: "function(){ return getCurrentPages().length }" })
+devtools_action({ action: "screenshot" })
+devtools_disconnect({})
+```
+
+真机调试（remote debug，默认自动真机调试）：
+
+```text
+devtools_remote({ mode: "enable" })     // 自动真机调试：复位旧房间并自动连接 USB/ADB 手机（无需扫码）
+devtools_remote({ mode: "wait", timeoutMs: 120000 })   // 等待手机连接，成功后自动化操作转到真机
+// 自动模式失败时可退回二维码：devtools_remote({ mode: "enable", auto: false })
+// 二维码图片保存到 dataDir/evidence/<日期>/devtools/remote-debug-*.jpg，用微信扫码后 mode=wait
+```
+
+自动真机调试需要：手机通过 USB（或已连接 ADB）接入电脑、WeChat 登录与开发者工具相同账号且微信处于可用状态。启用前会调用 `Tool.resetRemoteDebug` 清理上一次的真机调试房间；若自动连接超时，可重试或改用 `auto: false` 走二维码。
+
+`devtools_action` 支持：`currentPage`、`pageStack`、`navigate`（navigateTo/redirectTo/reLaunch/switchTab/navigateBack）、`waitFor`、`query`、`tap`、`input`、`pageData`、`evaluate`、`callWx`、`mockWx`、`restoreWx`、`screenshot`。选择器使用小程序语法（如 `#id`、`.class`、`view.search`、`text=搜索`）。
+
+### YAML 用例中的 devtools 步骤
+
+用例可包含 `action: devtools` 步骤，由真机执行器直接运行；纯 devtools 用例无需连接 Android 设备（run 的 serial 记为 `devtools`）。命令与 `devtools_action` 一致，另支持 `launch`、`connect`、`disconnect`、真机调试 `remote`（默认 `auto: true` 自动连接手机，`auto: false` 生成二维码）/`waitRemote`（等待手机连接）以及断言命令 `assertPage`（`url`）、`assertText`（`selector` + `text`）、`assertData`（`dataPath` + `value`）。示例：
+
+```yaml
+variables:
+  projectPath: D:\mini-YiDao
+steps:
+  - action: devtools
+    command: launch
+    projectPath: "${projectPath}"
+    timeoutMs: 120000
+  - action: devtools
+    command: assertPage
+    url: pages/login/login
+  - action: devtools
+    command: assertText
+    selector: .actions button
+    text: 手机号快捷登录
+  - action: devtools
+    command: tap
+    selector: .agreement .link
+  - action: devtools
+    command: navigate
+    navigateType: navigateBack
+  - action: devtools
+    command: disconnect
+```
+
+断言命令会按 `timeoutMs`（默认 5000ms）轮询；断言失败时保存小程序截图作为失败证据，通过时保存最终截图。
+
+### 小程序源码插桩覆盖率（行/分支级）
+
+插件通过 Istanbul 对小程序源码插桩，在开发者工具运行时采集 `globalThis.__coverage__`，得到行、语句、函数、分支覆盖率及按文件明细；原始源码不被修改。
+
+```text
+devtools_coverage_prepare({ projectPath: "D:/mini-YiDao" })
+  → 返回 instrumentedPath（插桩副本，默认在 dataDir/mp-instrumented/<名称>-<时间>/）
+devtools_launch({ projectPath: "<instrumentedPath>", autoPort: 9420 })
+... 运行 devtools_action 或 YAML 用例 ...
+devtools_coverage_collect({ sourcePath: "D:/mini-YiDao", instrumentedPath: "<instrumentedPath>", projectName: "mini-YiDao" })
+  → 采集并保存覆盖率快照（含按文件明细）
+```
+
+说明：
+
+- 覆盖率来自 `globalThis.__coverage__`，覆盖当前已加载/执行的小程序 JS 文件。
+- 插桩副本只用于覆盖率运行；日常调试与普通 devtools 用例仍可运行原始源码。
+- 纯原生 JS 小程序按源码原始文件映射；TS/编译型小程序需要使用编译前的源码，暂不做 sourcemap 还原。
+- 快照写入覆盖率存储，可用于 `10_白盒覆盖率报告.docx`、`11_白盒覆盖率数据.xlsx`（`文件覆盖率明细` 工作表）和交付包。
+
+实现说明：
+
+- `devtools_status`：返回检测到的 CLI 路径、连接状态、项目路径、自动化端口和页面栈。
+- `devtools_launch`：复用已开启的自动化端口，否则用 CLI 启动并在超时内等待端口就绪；支持信任项目、自动化账号和 ticket。
+- `devtools_connect`：连接已经开启的自动化 WebSocket 端点（如 `ws://127.0.0.1:9420`）。
+- `devtools_remote`：默认自动真机调试（`auto=true`）：先 `Tool.resetRemoteDebug` 复位房间，再触发 `Tool.enableRemoteDebug {auto:true}` 并监听 `Tool.onRemoteDebugConnected`；`auto=false` 时调用 `Tool.enableRemoteDebug {auto:false}` 获取二维码（JPEG）并保存。`mode=enable` 触发，`mode=wait` 等待手机连接（超时返回 `timedOut`）。
+- `devtools_coverage_prepare` / `devtools_coverage_collect`：小程序源码插桩副本与运行时覆盖率采集。
+- `devtools_disconnect`：断开自动化连接，开发者工具中的项目窗口保持打开。
+- 截图与真机调试二维码保存到 `dataDir/evidence/<日期>/devtools/`。
+
+限制：
+
+- 需要自有小程序源码；第三方小程序（如东证繁微）无法用该方式跑白盒。
+- 使用开发者工具模拟器环境；真机调试已支持自动真机调试（`devtools_remote` 默认 `auto=true`，实测可自动连接手机）与二维码（`auto=false`）两种方式；连续多次自动连接可能因手机端调试会话未释放而超时，此时可先复位（工具已内置）或重新 `cli auto`/扫描二维码；小程序云测（Minium）尚未接入。
+- 启用真机调试后自动化会话会进入等待手机连接状态；未扫码前若需恢复模拟器自动化，可重新执行 `cli auto` 或重新 `devtools_launch`。
+- 行/分支级覆盖率通过源码插桩获得（Istanbul + `globalThis.__coverage__`），需要在插桩副本上运行；automator 的 CDP 协议本身不含 V8 Profiler/Debugger。
+- 交付包已提供 `12_小程序白盒记录.xlsx` 与测试总结报告“小程序白盒”章节（运行记录、步骤与断言、页面数据快照）；暂不含 sourcemap 还原和覆盖率阈值。
+
 ## iOS WebDriverAgent 节点
 
 插件通过外部启动的 WebDriverAgent（WDA）HTTP 接口支持 iOS 节点：
@@ -850,18 +973,20 @@ phone_list_project_test_runs({ projectName: "你的项目名" })
 - 项目名、项目根目录、摘要文件路径和采集时间。
 - 行、语句、函数、分支覆盖率。
 - 覆盖文件数量。
+- 按文件的行、语句、函数、分支覆盖率明细。
 - 白盒测试运行记录。
 
 交付包集成：
 
-- 已导入覆盖率快照时，生成 `10_白盒覆盖率报告.docx` 和 `11_白盒覆盖率数据.xlsx`。
+- 已导入覆盖率快照时，生成 `10_白盒覆盖率报告.docx` 和 `11_白盒覆盖率数据.xlsx`；覆盖率工作簿包含 `覆盖率汇总` 和 `文件覆盖率明细` 工作表。
+- 存在 devtools 运行时，生成 `12_小程序白盒记录.xlsx`（`小程序运行`、`断言与步骤`、`页面数据快照`），并在 `05_测试总结报告.docx` 中加入“4. 小程序白盒”章节。
 - 覆盖率报告中明确标注数据来源与使用限制。
 
 限制：
 
 - 需要项目自己安装覆盖率工具并生成报告。
 - 尚未实现覆盖率阈值、增量覆盖率和按需求追踪覆盖率。
-- 小程序源码需要确认覆盖率工具使用的是编译前源码或可解释的 source map。
+- 小程序覆盖率基于 Istanbul 对源码副本插桩，不做 sourcemap 还原。
 
 ## 需求导入与追踪
 
