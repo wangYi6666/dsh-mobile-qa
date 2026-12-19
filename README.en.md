@@ -1,10 +1,12 @@
 # DSH Mobile QA
 
-> AI real-device testing plugin for DeepSeek Harness
+> AI test automation plugin for DeepSeek Harness: Android real devices · WeChat mini programs · Web (Playwright + Lighthouse) · white-box coverage · client delivery packages
 
 [中文](README.md) | [English](README.en.md)
 
-**DSH Mobile QA** is an AI real-device testing plugin for **DeepSeek Harness (DSH)**. It combines Android ADB and iOS WebDriverAgent device control, YAML test execution and exploration recording, defect and requirement tracking, performance and coverage collection, Windows OCR fallback, multi-device execution, and client delivery packages into DSH-native tools and a Web settings page. Test teams can use natural language to drive the Harness Agent to connect devices, run cases, preserve failure evidence, manage defects, and generate Word, Excel, and ZIP deliverables.
+**Keywords**: DeepSeek Harness plugin · DSH plugin · AI testing · AI QA · test automation · mobile testing · Android real device · ADB · WeChat mini program automation · miniprogram coverage · Playwright · web testing · Lighthouse · performance testing · visual regression · YAML test cases · test report · defect management · requirement traceability · deliverable generation
+
+**DSH Mobile QA** is an AI test-automation plugin for **DeepSeek Harness (DSH)**. It brings **Android real devices** (ADB + UI dump with OCR fallback), **WeChat mini programs** (WeChat DevTools automation) and **web pages** (Chrome/Edge + Playwright) into one DSH-native toolkit: black-box actions and assertions, YAML test execution and exploration recording, white-box coverage (instrumented mini program source / V8 JS coverage), performance testing (page metrics, Lighthouse scores and threshold assertions), visual regression, screen recording, log evidence, defect and requirement tracking, multi-device execution, and Word/Excel/ZIP client delivery packages. Test teams can use natural language to drive the Harness Agent to connect devices or browsers, run cases, preserve failure evidence, manage defects, and generate deliverables.
 
 The plugin does **not** embed an LLM. It reuses the DSH Agent, model, session, and tool runtime; a usable model must be configured in the DSH profile.
 
@@ -12,6 +14,7 @@ Current status:
 
 - The Android real-device path has been validated on a Xiaomi 18 (Android 17 / HyperOS 4.0.6).
 - Windows OCR was validated on real Android screenshots and is integrated into the automatic `tapText` fallback chain.
+- The WeChat mini program path (DevTools automation, instrumented source coverage, screen recording) has been validated on a real project; the web path (Playwright black-box, V8 JS coverage, Lighthouse performance and thresholds) was validated on gracedesktop.com.
 - iOS includes a WebDriverAgent client and status/screenshot/tap tools, but has not yet been validated on a real iOS device.
 - The repository is actively maintained; the current plugin version is `0.18.0`.
 
@@ -21,7 +24,7 @@ Basic information:
 - Cordis plugin id: `ai-phone-qa` (kept for existing profile-config compatibility)
 - Repositories: Gitee <https://gitee.com/wangYi66666/dsh-mobile-qa> / GitHub <https://github.com/wangYi6666/dsh-mobile-qa>
 - License: [Apache-2.0](LICENSE)
-- Tools: 52
+- Tools: 65
 
 ## Project overview
 

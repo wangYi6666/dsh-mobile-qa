@@ -1,10 +1,12 @@
 # DSH Mobile QA
 
-> DeepSeek Harness（DSH）的 AI 真机测试插件
+> DeepSeek Harness（DSH）的 AI 自动化测试插件：Android 真机 · 微信小程序 · Web（Playwright + Lighthouse）· 白盒覆盖率 · 测试交付包
 
 [中文](README.md) | [English](README.en.md)
 
-**DSH Mobile QA** 将 Android ADB 与 iOS WebDriverAgent 设备控制、YAML 用例执行与探索录制、缺陷与需求追踪、性能和覆盖率采集、Windows OCR 自动回退、多设备并发执行以及客户交付包生成，整合到 DSH 原生工具机制和 Web 设置页中。测试团队可以通过自然语言驱动 Harness Agent 连接设备、执行用例、留存失败证据、沉淀缺陷并生成 Word/Excel/ZIP 交付物。
+**关键词 / Keywords**：DeepSeek Harness 插件 · DSH 插件 · AI 自动化测试 · AI 测试 · 手机自动化测试 · Android 真机测试 · ADB · 微信小程序自动化 · 小程序白盒覆盖率 · Web 自动化测试 · Playwright · Lighthouse · 性能测试 · 阈值断言 · 视觉回归 · YAML 测试用例 · 测试报告 · 缺陷管理 · 需求追踪 · 交付文档生成
+
+**DSH Mobile QA** 是 DeepSeek Harness（DSH）的 AI 自动化测试插件，把 **Android 真机**（ADB + UI dump/OCR 回退）、**微信小程序**（微信开发者工具自动化）与 **Web 页面**（Chrome/Edge + Playwright）三类被测对象的黑盒操作与断言、YAML 用例执行与探索录制、白盒覆盖率（小程序源码插桩 / Web V8 JS 覆盖率）、性能测试（页面指标 + Lighthouse 评分与阈值断言）、视觉回归、录屏与日志证据、缺陷与需求追踪、多设备并发执行，以及 Word/Excel/ZIP 客户交付包生成，整合到 DSH 原生工具机制和 Web 设置页中。测试团队可以通过自然语言驱动 Harness Agent 连接设备/浏览器、执行用例、留存失败证据、沉淀缺陷并生成交付物。
 
 插件本身**不内置大模型**，而是复用 DSH 的 Agent、模型、会话和工具机制；使用前需要在 DSH profile 中配置可用的模型。
 
@@ -12,6 +14,7 @@
 
 - Android 真机链路已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上完成真实设备验证。
 - Windows OCR 已在真实 Android 截图上验证，并接入 `tapText` 的自动回退链。
+- 微信小程序链路（开发者工具自动化、源码插桩覆盖率、录屏）已在真实项目上验证；Web 链路（Playwright 黑盒、V8 JS 覆盖率、Lighthouse 性能与阈值断言）已在 Grace 官网（gracedesktop.com）上实测通过。
 - iOS 已实现 WebDriverAgent 客户端和状态/截图/点击工具，尚未在真实 iOS 设备上验证。
 - 仓库持续维护中；当前插件版本为 `0.18.0`。
 
@@ -21,7 +24,7 @@
 - Cordis 插件 id：`ai-phone-qa`（为兼容已有 profile 配置保持不变）
 - 仓库：Gitee <https://gitee.com/wangYi66666/dsh-mobile-qa> / GitHub <https://github.com/wangYi6666/dsh-mobile-qa>
 - 许可证：[Apache-2.0](LICENSE)
-- 工具数量：52 个
+- 工具数量：65 个
 
 ## 项目简介
 
