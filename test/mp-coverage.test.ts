@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { instrumentMiniProgramProject, summarizeMiniProgramCoverage } from '../src/mp-coverage.js';
+import { evaluateCoverageThresholds, instrumentMiniProgramProject, normalizeRawCoverage, summarizeMiniProgramCoverage } from '../src/mp-coverage.js';
 
 describe('mini program source instrumentation', () => {
   it('instruments a copy, leaves the source untouched, and summarizes line/branch coverage', async () => {
@@ -56,5 +56,26 @@ describe('mini program source instrumentation', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'ai-phone-qa-mp-bad-'));
     await expect(instrumentMiniProgramProject({ projectPath: dir }, path.join(dir, 'data')))
       .rejects.toThrow(/project\.config\.json/);
+  });
+
+  it('normalizes raw coverage keys and evaluates thresholds', () => {
+    const raw = {
+      'D:/data/mp-instrumented/demo-1/pages/index/index.js': { path: 'x', statementMap: {}, s: {} },
+      'D:/data/mp-instrumented/demo-1/app.js': { path: 'y', statementMap: {}, s: {} },
+    };
+    const normalized = normalizeRawCoverage(raw, 'D:/data/mp-instrumented/demo-1');
+    expect(Object.keys(normalized).sort()).toEqual(['app.js', 'pages/index/index.js']);
+
+    const summary = {
+      lines: { total: 10, covered: 6, pct: 60 },
+      statements: { total: 10, covered: 6, pct: 60 },
+      functions: { total: 4, covered: 2, pct: 50 },
+      branches: { total: 4, covered: 1, pct: 25 },
+    };
+    expect(evaluateCoverageThresholds(summary, { lines: 50, branches: 20 }).passed).toBe(true);
+    const gate = evaluateCoverageThresholds(summary, { lines: 80, branches: 20 });
+    expect(gate.passed).toBe(false);
+    expect(gate.checks.find((check) => check.metric === 'lines')?.passed).toBe(false);
+    expect(gate.checks.find((check) => check.metric === 'branches')?.passed).toBe(true);
   });
 });

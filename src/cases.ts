@@ -15,6 +15,7 @@ const commonShape = {
   timeoutMs: positiveInt.optional(),
   retry: z.number().int().min(0).max(10).default(0),
   retryDelayMs: nonNegativeInt.max(60_000).default(250),
+  extract: z.record(z.string(), z.string()).optional(),
 };
 
 const stepSchema = z.discriminatedUnion('action', [
@@ -113,6 +114,12 @@ const stepSchema = z.discriminatedUnion('action', [
       all: z.boolean().optional(),
       trustProject: z.boolean().optional(),
       ms: z.number().int().min(0).max(120_000).optional(),
+      operator: z.enum(['eq', 'ne', 'contains', 'gt', 'lt', 'gte', 'lte', 'regex']).optional(),
+      baseline: z.string().optional(),
+      threshold: z.number().min(0).max(1).optional(),
+      mode: z.enum(['frames', 'screen']).optional(),
+      region: z.string().optional(),
+      fps: z.number().int().min(1).max(60).optional(),
     })
     .strict(),
   z
@@ -147,6 +154,18 @@ export const testCaseSchema = z
       .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
       .default({}),
     preconditions: z.array(z.string()).default([]),
+    coverage: z
+      .object({
+        collect: z.boolean().default(true),
+        projectPath: z.string().optional(),
+        projectName: z.string().optional(),
+        minLines: z.number().min(0).max(100).optional(),
+        minStatements: z.number().min(0).max(100).optional(),
+        minFunctions: z.number().min(0).max(100).optional(),
+        minBranches: z.number().min(0).max(100).optional(),
+      })
+      .strict()
+      .optional(),
     steps: z.array(stepSchema).min(1).max(500),
   })
   .strict();
@@ -219,6 +238,14 @@ export function resolveCaseVariables(testCase: TestCase): TestCase {
     ...testCase,
     steps: testCase.steps.map((step) => interpolate(step, testCase.variables) as CaseStep),
   };
+}
+
+/** Resolve `${name}` placeholders in a single step using the current runtime variables. */
+export function resolveCaseStepVariables(
+  step: CaseStep,
+  variables: Record<string, string | number | boolean>,
+): CaseStep {
+  return interpolate(step, variables) as CaseStep;
 }
 
 export function formatCaseStep(step: CaseStep): string {

@@ -4,7 +4,9 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildAutoCliArgs,
+  buildScreenRecordArgs,
   getDevtoolsCliCandidates,
+  parseScreenRegion,
   resolveDevtoolsCli,
   resolveDevtoolsProjectPath,
 } from '../src/devtools.js';
@@ -67,5 +69,22 @@ describe('WeChat DevTools integration helpers', () => {
     await expect(resolveDevtoolsProjectPath(emptyDir)).rejects.toThrow(/project\.config\.json/);
     await expect(resolveDevtoolsProjectPath(path.join(projectDir, 'missing'))).rejects.toThrow(/not found/i);
     await expect(resolveDevtoolsProjectPath('')).rejects.toThrow(/must not be empty/);
+  });
+
+  it('builds ffmpeg screen capture arguments from a region', () => {
+    expect(parseScreenRegion('1034,174,488,1057')).toEqual({ x: 1034, y: 174, w: 488, h: 1057 });
+    expect(parseScreenRegion('')).toBeNull();
+    expect(parseScreenRegion('1,2,3')).toBeNull();
+    expect(parseScreenRegion('-1,2,300,400')).toBeNull();
+
+    const args = buildScreenRecordArgs({ fps: 25, region: '10,20,488,1057', outputPath: 'D:/out/recording.mp4' });
+    expect(args).toContain('gdigrab');
+    expect(args).toContain('desktop');
+    expect(args[args.indexOf('-offset_x') + 1]).toBe('10');
+    expect(args[args.indexOf('-offset_y') + 1]).toBe('20');
+    expect(args[args.indexOf('-video_size') + 1]).toBe('488x1057');
+    expect(args[args.indexOf('-framerate') + 1]).toBe('25');
+    expect(args[args.length - 1]).toBe('D:/out/recording.mp4');
+    expect(() => buildScreenRecordArgs({ outputPath: 'D:/out/x.mp4' })).toThrow(/region/);
   });
 });

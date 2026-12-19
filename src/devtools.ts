@@ -1,11 +1,14 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 import automator from 'miniprogram-automator';
 import type { CaseStep } from './cases.js';
 import { PluginError } from './errors.js';
+import { diffPng, normalizeWxmlStructure } from './visual.js';
 
 type MiniProgramInstance = Awaited<ReturnType<typeof automator.connect>>;
 type PageInstance = NonNullable<Awaited<ReturnType<MiniProgramInstance['currentPage']>>>;
@@ -91,18 +94,191 @@ export interface DevtoolsActionInput {
   includeData?: boolean;
   all?: boolean;
   ms?: number;
+  mode?: string;
+  region?: string;
+  fps?: number;
 }
 
 export interface DevtoolsActionOutput {
   action: string;
   result?: unknown;
   evidence?: string;
+  evidenceKind?: string;
+}
+
+export interface DevtoolsRecordingStart {
+  dir: string;
+  intervalMs: number;
+  mode?: 'frames' | 'screen';
+}
+
+export interface DevtoolsRecordingStop {
+  dir: string;
+  frames?: number;
+  videoPath?: string;
+  note?: string;
+  mode?: 'frames' | 'screen';
+}
+
+export interface DevtoolsRecordStartInput {
+  intervalMs?: number;
+  mode?: 'frames' | 'screen';
+  region?: string;
+  fps?: number;
+}
+
+export function parseScreenRegion(value: string | undefined): { x: number; y: number; w: number; h: number } | null {
+  if (!value) return null;
+  const parts = value.split(',').map((part) => Number(part.trim()));
+  if (parts.length !== 4 || parts.some((part) => !Number.isFinite(part))) return null;
+  const [x, y, w, h] = parts as [number, number, number, number];
+  if (x < 0 || y < 0 || w <= 0 || h <= 0) return null;
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+}
+
+export function buildScreenRecordArgs(input: { fps?: number; region?: string; outputPath: string }): string[] {
+  const fps = Math.min(60, Math.max(1, Math.round(input.fps ?? 20)));
+  const region = parseScreenRegion(input.region);
+  if (!region) {
+    throw new PluginError(
+      'DEVTOOLS_RECORD_REGION_REQUIRED',
+      'Screen recording requires region "x,y,w,h" (capture rectangle in screen coordinates).',
+    );
+  }
+  return [
+    '-y',
+    '-f',
+    'gdigrab',
+    '-framerate',
+    String(fps),
+    '-draw_mouse',
+    '0',
+    '-offset_x',
+    String(region.x),
+    '-offset_y',
+    String(region.y),
+    '-video_size',
+    `${region.w}x${region.h}`,
+    '-i',
+    'desktop',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-crf',
+    '23',
+    '-pix_fmt',
+    'yuv420p',
+    '-vf',
+    'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+    '-an',
+    input.outputPath,
+  ];
 }
 
 const ENV_CLI_KEYS = ['WECHAT_DEVTOOLS_CLI', 'WECHAT_WEB_DEVTOOLS_CLI'];
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const gifRequire = createRequire(import.meta.url);
+
+let cachedFfmpegStatic: string | null | undefined;
+
+export function resolveFfmpegPath(): string {
+  const envPath = process.env.FFMPEG_PATH?.trim();
+  if (envPath) return envPath;
+  if (cachedFfmpegStatic === undefined) {
+    try {
+      const mod = gifRequire('ffmpeg-static') as string | null;
+      cachedFfmpegStatic = typeof mod === 'string' && mod ? mod : null;
+    } catch {
+      cachedFfmpegStatic = null;
+    }
+  }
+  return cachedFfmpegStatic ?? 'ffmpeg';
+}
+const { GIFEncoder, quantize, applyPalette } = gifRequire('gifenc') as {
+  GIFEncoder: (options?: { auto?: boolean; initialCapacity?: number }) => {
+    writeFrame: (
+      index: Uint8Array,
+      width: number,
+      height: number,
+      options?: { palette?: number[][]; delay?: number; first?: boolean; repeat?: number },
+    ) => void;
+    finish: () => void;
+    bytes: () => Uint8Array;
+  };
+  quantize: (rgba: Uint8Array, maxColors: number, options?: Record<string, unknown>) => number[][];
+  applyPalette: (rgba: Uint8Array, palette: number[][], format?: string) => Uint8Array;
+};
+
+async function encodeFramesToGif(dir: string, fps: number): Promise<string | null> {
+  try {
+    const files = (await readdir(dir)).filter((name) => /^frame-\d+\.png$/.test(name)).sort();
+    if (files.length === 0) return null;
+    const gif = GIFEncoder();
+    const delay = Math.max(20, Math.round(1000 / fps));
+    let width = 0;
+    let height = 0;
+    let written = 0;
+    for (const file of files) {
+      const png = PNG.sync.read(await readFile(path.join(dir, file)));
+      if (width === 0) {
+        width = png.width;
+        height = png.height;
+      }
+      if (png.width !== width || png.height !== height) continue;
+      const palette = quantize(png.data, 256);
+      const index = applyPalette(png.data, palette);
+      gif.writeFrame(index, png.width, png.height, { palette, delay });
+      written += 1;
+    }
+    if (written === 0) return null;
+    gif.finish();
+    const out = path.join(dir, 'recording.gif');
+    await writeFile(out, Buffer.from(gif.bytes()));
+    return existsSync(out) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+function encodeFramesToMp4(dir: string, fps: number): string | null {
+  const ffmpegPath = resolveFfmpegPath();
+  let hasFfmpeg = false;
+  try {
+    const probe = spawnSync(ffmpegPath, ['-version'], { stdio: 'ignore', windowsHide: true, timeout: 10_000 });
+    hasFfmpeg = probe.status === 0;
+  } catch {
+    hasFfmpeg = false;
+  }
+  if (!hasFfmpeg) return null;
+  const out = path.join(dir, 'recording.mp4');
+  try {
+    const result = spawnSync(
+      ffmpegPath,
+      [
+        '-y',
+        '-framerate',
+        String(fps),
+        '-i',
+        path.join(dir, 'frame-%04d.png'),
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-vf',
+        'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        out,
+      ],
+      { stdio: 'ignore', windowsHide: true, timeout: 180_000 },
+    );
+    return result.status === 0 && existsSync(out) ? out : null;
+  } catch {
+    return null;
+  }
 }
 
 export function getDevtoolsCliCandidates(
@@ -222,11 +398,148 @@ export class DevtoolsService {
   private remoteWaiters: Array<() => void> = [];
   private remoteListenerAttached = false;
 
+  private consoleLogs: unknown[] = [];
+  private exceptionLogs: unknown[] = [];
+  private captureAttached = false;
+  private networkHooked = false;
+  private recording: {
+    timer: NodeJS.Timeout | null;
+    dir: string;
+    intervalMs: number;
+    frames: number;
+    stopped: boolean;
+    failures: number;
+    pending: Promise<void> | null;
+    mode: 'frames' | 'screen';
+    screen?: {
+      child: ChildProcess;
+      outputPath: string;
+      exited: Promise<number>;
+      log: { stderr: string };
+    };
+  } | null = null;
+
   constructor(private readonly config: DevtoolsConfig) {}
+
+  private pushLog(target: unknown[], entry: unknown): void {
+    let safe: unknown;
+    try {
+      const text = JSON.stringify(entry ?? null);
+      safe = text.length > 8000 ? JSON.parse(JSON.stringify(text.slice(0, 8000))) : JSON.parse(text);
+    } catch {
+      safe = String(entry);
+    }
+    target.push(safe);
+    if (target.length > 2000) target.shift();
+  }
+
+  private async attachRuntimeCapture(): Promise<{ console: boolean; network: boolean }> {
+    const mini = this.connection;
+    if (!mini) return { console: false, network: false };
+    if (!this.captureAttached) {
+      const emitter = mini as unknown as {
+        on?: (event: string, handler: (entry: unknown) => void) => void;
+      };
+      try {
+        if (typeof emitter.on === 'function') {
+          emitter.on('console', (entry) => this.pushLog(this.consoleLogs, entry));
+          emitter.on('exception', (entry) => this.pushLog(this.exceptionLogs, entry));
+          this.captureAttached = true;
+        }
+      } catch {
+        this.captureAttached = false;
+      }
+    }
+    const hooked = await this.installNetworkHook();
+    return { console: this.captureAttached, network: hooked };
+  }
+
+  private async installNetworkHook(): Promise<boolean> {
+    const mini = this.connection;
+    if (!mini) return false;
+    const script = `function () {
+      var g = globalThis;
+      if (g.__dshNetHooked) return { hooked: true, already: true };
+      if (typeof wx === 'undefined' || !wx || typeof wx.request !== 'function') {
+        return { hooked: false, reason: 'wx.request unavailable' };
+      }
+      g.__dshNetLog = g.__dshNetLog || [];
+      function safe(value) {
+        if (value === undefined) return undefined;
+        try {
+          var text = JSON.stringify(value);
+          if (text === undefined) return String(value);
+          return text.length > 4000 ? text.slice(0, 4000) : JSON.parse(text);
+        } catch (e) { return String(value); }
+      }
+      function record(entry) { try { var arr = g.__dshNetLog || (g.__dshNetLog = []); arr.push(entry); if (arr.length > 500) arr.shift(); } catch (e) {} }
+      function wrap(api, original, options) {
+        options = options || {};
+        var entry = { api: api, url: String(options.url || ''), method: String(options.method || 'GET').toUpperCase(), data: safe(options.data), startedAt: Date.now(), time: new Date().toISOString() };
+        record(entry);
+        var success = options.success, fail = options.fail, complete = options.complete, settled = false;
+        options.success = function (res) {
+          if (!settled) { settled = true; entry.statusCode = res && res.statusCode; entry.response = safe(res && res.data); entry.durationMs = Date.now() - entry.startedAt; }
+          if (typeof success === 'function') return success.apply(this, arguments);
+        };
+        options.fail = function (err) {
+          if (!settled) { settled = true; entry.error = (err && (err.errMsg || err.message)) || api + ' failed'; entry.durationMs = Date.now() - entry.startedAt; }
+          if (typeof fail === 'function') return fail.apply(this, arguments);
+        };
+        options.complete = function () { if (typeof complete === 'function') return complete.apply(this, arguments); };
+        return original.call(wx, options);
+      }
+      try {
+        var origRequest = wx.request;
+        Object.defineProperty(wx, 'request', {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: function (options) { return wrap('request', origRequest, options); }
+        });
+        if (typeof wx.uploadFile === 'function') {
+          var origUpload = wx.uploadFile;
+          Object.defineProperty(wx, 'uploadFile', {
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value: function (options) { return wrap('uploadFile', origUpload, options); }
+          });
+        }
+        g.__dshNetHooked = true;
+        return { hooked: true };
+      } catch (e) {
+        return { hooked: false, reason: String(e && e.message ? e.message : e) };
+      }
+    }`;
+    try {
+      const result = await mini.evaluate(script) as { hooked?: boolean } | undefined;
+      this.networkHooked = result?.hooked === true;
+      return this.networkHooked;
+    } catch {
+      this.networkHooked = false;
+      return false;
+    }
+  }
+
+  private async fetchNetworkLog(): Promise<unknown[]> {
+    const mini = this.connection;
+    if (!mini) return [];
+    try {
+      const entries = await mini.evaluate('function(){ return (globalThis.__dshNetLog || []).slice(-500); }');
+      return Array.isArray(entries) ? entries : [];
+    } catch {
+      return [];
+    }
+  }
 
   getDefaultAutoPort(): number {
     const port = this.config.autoPort;
     return Number.isInteger(port) && port ? port : 9420;
+  }
+
+  getDataDir(): string {
+    return this.config.dataDir;
   }
 
   resolveCli(override?: string): DevtoolsCliResolution {
@@ -283,6 +596,9 @@ export class DevtoolsService {
     const autoPort = portMatch?.[1] ? Number(portMatch[1]) : 0;
     this.connection = mini;
     this.connectionInfo = { projectPath: '', autoPort, cliPath: '' };
+    this.captureAttached = false;
+    this.networkHooked = false;
+    await this.attachRuntimeCapture();
     return await this.describeConnection();
   }
 
@@ -317,6 +633,9 @@ export class DevtoolsService {
       const existing = await automator.connect({ wsEndpoint: `ws://127.0.0.1:${autoPort}` });
       this.connection = existing;
       this.connectionInfo = { projectPath, autoPort, cliPath: cli.cliPath };
+      this.captureAttached = false;
+      this.networkHooked = false;
+      await this.attachRuntimeCapture();
       return await this.describeConnection(true);
     } catch {
       // Not running yet; launch it below.
@@ -374,6 +693,9 @@ export class DevtoolsService {
     }
     this.connection = mini;
     this.connectionInfo = { projectPath, autoPort, cliPath: cli.cliPath };
+    this.captureAttached = false;
+    this.networkHooked = false;
+    await this.attachRuntimeCapture();
     return await this.describeConnection();
   }
 
@@ -384,6 +706,12 @@ export class DevtoolsService {
     this.remoteConnected = false;
     this.remoteWaiters = [];
     this.remoteListenerAttached = false;
+    this.captureAttached = false;
+    this.networkHooked = false;
+    if (this.recording && !this.recording.stopped) {
+      if (this.recording.timer) clearTimeout(this.recording.timer);
+      this.recording.stopped = true;
+    }
     if (connection) {
       try {
         await connection.disconnect();
@@ -550,6 +878,172 @@ export class DevtoolsService {
     return { connected: true, currentPage };
   }
 
+  async startRecording(input: DevtoolsRecordStartInput = {}): Promise<DevtoolsRecordingStart> {
+    const mini = this.requireConnection();
+    if (this.recording && !this.recording.stopped) {
+      return {
+        dir: this.recording.dir,
+        intervalMs: this.recording.intervalMs,
+        mode: this.recording.mode,
+      };
+    }
+    const stamp = new Date();
+    const baseDir = path.join(
+      this.config.dataDir,
+      'evidence',
+      stamp.toISOString().slice(0, 10),
+      'devtools',
+      `recording-${stamp.toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`,
+    );
+    if (input.mode === 'screen') {
+      if (process.platform !== 'win32') {
+        throw new PluginError(
+          'DEVTOOLS_SCREEN_RECORD_UNSUPPORTED',
+          'Screen recording mode is only implemented on Windows (ffmpeg gdigrab).',
+        );
+      }
+      const fps = Math.min(60, Math.max(1, Math.round(input.fps ?? 20)));
+      await mkdir(baseDir, { recursive: true });
+      const outputPath = path.join(baseDir, 'recording.mp4');
+      const args = buildScreenRecordArgs({
+        fps,
+        ...(input.region ? { region: input.region } : {}),
+        outputPath,
+      });
+      const child = spawn(resolveFfmpegPath(), args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+      const log = { stderr: '' };
+      child.stderr?.on('data', (chunk) => {
+        log.stderr = (log.stderr + String(chunk)).slice(-4000);
+      });
+      const exited = new Promise<number>((resolve) => child.on('exit', (code) => resolve(code ?? -1)));
+      child.on('error', () => undefined);
+      this.recording = {
+        timer: null,
+        dir: baseDir,
+        intervalMs: Math.round(1000 / fps),
+        frames: 0,
+        stopped: false,
+        failures: 0,
+        pending: null,
+        mode: 'screen',
+        screen: { child, outputPath, exited, log },
+      };
+      return { dir: baseDir, intervalMs: Math.round(1000 / fps), mode: 'screen' };
+    }
+    const interval = Math.max(200, Math.min(10_000, Math.round(input.intervalMs ?? 1000)));
+    const dir = baseDir;
+    await mkdir(dir, { recursive: true });
+    const state = {
+      timer: null as NodeJS.Timeout | null,
+      dir,
+      intervalMs: interval,
+      frames: 0,
+      stopped: false,
+      failures: 0,
+      pending: null as Promise<void> | null,
+      mode: 'frames' as const,
+    };
+    this.recording = state;
+    const tick = () => {
+      const task = (async () => {
+        if (state.stopped) return;
+        try {
+          const shot = path.join(dir, `frame-${String(state.frames + 1).padStart(4, '0')}.png`);
+          await mini.screenshot({ path: shot });
+          if (existsSync(shot)) {
+            state.frames += 1;
+            state.failures = 0;
+          } else {
+            state.failures += 1;
+          }
+        } catch {
+          state.failures += 1;
+        }
+        if (state.stopped) return;
+        if (state.failures >= 5) {
+          state.stopped = true;
+          return;
+        }
+        state.timer = setTimeout(() => {
+          void tick();
+        }, state.intervalMs);
+      })().finally(() => {
+        if (state.pending === task) state.pending = null;
+      });
+      state.pending = task;
+      return task;
+    };
+    void tick();
+    return { dir, intervalMs: interval, mode: 'frames' };
+  }
+
+  async stopRecording(): Promise<DevtoolsRecordingStop> {
+    const state = this.recording;
+    if (!state) {
+      throw new PluginError('DEVTOOLS_NOT_RECORDING', 'No mini program recording is in progress.');
+    }
+    if (state.mode === 'screen' && state.screen) {
+      state.stopped = true;
+      try {
+        state.screen.child.stdin?.write('q');
+      } catch {
+        // The process may already be gone.
+      }
+      const exitCode = await Promise.race([state.screen.exited, sleep(15_000).then(() => -2)]);
+      if (exitCode === -2) {
+        try {
+          state.screen.child.kill();
+        } catch {
+          // ignore
+        }
+      }
+      this.recording = null;
+      const produced = existsSync(state.screen.outputPath);
+      return {
+        dir: state.dir,
+        mode: 'screen',
+        ...(produced
+          ? { videoPath: state.screen.outputPath }
+          : {
+              note: `Screen recording did not produce a video.${
+                state.screen.log.stderr ? ` ${state.screen.log.stderr.slice(-500)}` : ''
+              }`,
+            }),
+      };
+    }
+    state.stopped = true;
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    // A screenshot may still be in flight (DevTools screenshots can take seconds); wait for it
+    // so the last frame is written and counted before encoding.
+    if (state.pending) {
+      await Promise.race([state.pending.catch(() => undefined), sleep(30_000)]);
+    }
+    await sleep(200);
+    this.recording = null;
+    const fps = Math.max(1, Math.round(1000 / state.intervalMs));
+    let videoPath: string | null = encodeFramesToMp4(state.dir, fps);
+    let note: string | undefined;
+    if (!videoPath) {
+      const gifPath = await encodeFramesToGif(state.dir, fps);
+      if (gifPath) {
+        videoPath = gifPath;
+        note = 'ffmpeg was not found; frames were encoded as an animated GIF instead.';
+      } else {
+        note = 'ffmpeg was not found on PATH; frames were kept as PNG files.';
+      }
+    }
+    return {
+      dir: state.dir,
+      frames: state.frames,
+      mode: 'frames',
+      ...(videoPath ? { videoPath } : {}),
+      ...(note ? { note } : {}),
+    };
+  }
+
   async runAction(input: DevtoolsActionInput): Promise<DevtoolsActionOutput> {
     const action = input.action.trim();
     const mini = this.requireConnection();
@@ -695,10 +1189,134 @@ export class DevtoolsService {
         const filePath = await this.saveScreenshot();
         return { action, result: { path: filePath }, evidence: filePath };
       }
+      case 'consoleLog': {
+        return { action, result: { count: this.consoleLogs.length, entries: [...this.consoleLogs] } };
+      }
+      case 'exceptionLog': {
+        return { action, result: { count: this.exceptionLogs.length, entries: [...this.exceptionLogs] } };
+      }
+      case 'networkLog': {
+        const entries = await this.fetchNetworkLog();
+        return { action, result: { count: entries.length, entries } };
+      }
+      case 'clearLogs': {
+        this.consoleLogs = [];
+        this.exceptionLogs = [];
+        try {
+          await mini.evaluate('function(){ globalThis.__dshNetLog = []; return true; }');
+        } catch {
+          // The runtime may be unavailable after a failed step.
+        }
+        return { action, result: { cleared: true } };
+      }
+      case 'startCapture': {
+        const capture = await this.attachRuntimeCapture();
+        return { action, result: { console: capture.console, network: capture.network } };
+      }
+      case 'wxml': {
+        const page = await this.currentPage();
+        const elements = await page.$$('*');
+        const root = elements[0];
+        let wxml = '';
+        if (root) {
+          const maybeRoot = root as unknown as {
+            outerWxml?: () => Promise<string>;
+            wxml?: () => Promise<string>;
+          };
+          try {
+            wxml = maybeRoot.outerWxml
+              ? await maybeRoot.outerWxml()
+              : (await maybeRoot.wxml?.()) ?? '';
+          } catch {
+            wxml = '';
+          }
+        }
+        const now = new Date();
+        const dir = path.join(this.config.dataDir, 'evidence', now.toISOString().slice(0, 10), 'devtools');
+        await mkdir(dir, { recursive: true });
+        const filePath = path.join(
+          dir,
+          `wxml-${now.toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}.wxml`,
+        );
+        await writeFile(filePath, wxml, 'utf8');
+        return {
+          action,
+          result: { path: filePath, page: page.path, length: wxml.length, normalizedLength: normalizeWxmlStructure(wxml).length },
+          evidence: filePath,
+          evidenceKind: 'devtools-wxml',
+        };
+      }
+      case 'longPress': {
+        const index = input.index ?? 0;
+        const element = await this.findElement(input.selector ?? '', index);
+        const longpress = (element as unknown as { longpress?: () => Promise<void> }).longpress;
+        if (typeof longpress !== 'function') {
+          throw new PluginError('DEVTOOLS_NOT_SUPPORTED', `Element ${input.selector} does not support longPress().`);
+        }
+        await longpress.call(element);
+        const page = await mini.currentPage();
+        return { action, result: { selector: input.selector, index, longPressed: true, page: page?.path ?? null } };
+      }
+      case 'scroll': {
+        const scrollTop = Number(input.value ?? 0);
+        if (!Number.isFinite(scrollTop) || scrollTop < 0) {
+          throw new PluginError('DEVTOOLS_INVALID_VALUE', 'scroll requires a non-negative numeric value (scrollTop).');
+        }
+        await mini.pageScrollTo(scrollTop);
+        return { action, result: { scrollTop } };
+      }
+      case 'callMethod': {
+        if (!input.method?.trim()) {
+          throw new PluginError('DEVTOOLS_METHOD_REQUIRED', 'method is required for the callMethod action.');
+        }
+        const page = await this.currentPage();
+        const args = parseArgsArray(input.argsJson);
+        const result = await page.callMethod(input.method, ...args);
+        return { action, result: { method: input.method, result } };
+      }
+      case 'performance': {
+        const perf = await mini.evaluate(`function () {
+          var out = { at: Date.now() };
+          try {
+            var perf = wx.getPerformance ? wx.getPerformance() : null;
+            if (perf) {
+              out.now = perf.now ? perf.now() : null;
+              var entries = perf.getEntries ? perf.getEntries() : [];
+              out.entries = (entries || []).map(function (e) { return { name: e.name, entryType: e.entryType || e.type, startTime: e.startTime, duration: e.duration }; });
+              if (perf.memory) out.memory = { usedJSHeapSize: perf.memory.usedJSHeapSize, totalJSHeapSize: perf.memory.totalJSHeapSize, jsHeapSizeLimit: perf.memory.jsHeapSizeLimit };
+            }
+          } catch (e) { out.performanceError = String(e); }
+          try {
+            var win = wx.getWindowInfo ? wx.getWindowInfo() : {};
+            var dev = wx.getDeviceInfo ? wx.getDeviceInfo() : {};
+            var app = wx.getAppBaseInfo ? wx.getAppBaseInfo() : {};
+            out.system = { platform: dev.platform || win.platform, model: dev.model, brand: dev.brand, system: dev.system, sdkVersion: app.SDKVersion, pixelRatio: win.pixelRatio, screenWidth: win.screenWidth, screenHeight: win.screenHeight };
+          } catch (e) { out.systemError = String(e); }
+          return out;
+        }`);
+        return { action, result: perf };
+      }
+      case 'recordStart': {
+        const started = await this.startRecording({
+          ...(input.ms !== undefined ? { intervalMs: input.ms } : {}),
+          ...(input.mode === 'frames' || input.mode === 'screen' ? { mode: input.mode } : {}),
+          ...(input.region !== undefined ? { region: input.region } : {}),
+          ...(input.fps !== undefined ? { fps: input.fps } : {}),
+        });
+        return { action, result: started };
+      }
+      case 'recordStop': {
+        const stopped = await this.stopRecording();
+        return {
+          action,
+          result: stopped,
+          ...(stopped.videoPath ? { evidence: stopped.videoPath, evidenceKind: 'devtools-recording' } : {}),
+        };
+      }
       default:
         throw new PluginError(
           'DEVTOOLS_UNKNOWN_ACTION',
-          `Unsupported action "${action}". Supported: currentPage, pageStack, navigate, waitFor, query, tap, input, pageData, evaluate, callWx, mockWx, restoreWx, screenshot.`,
+          `Unsupported action "${action}". Supported: currentPage, pageStack, navigate, waitFor, query, tap, input, pageData, evaluate, callWx, mockWx, restoreWx, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, startCapture, wxml, longPress, scroll, callMethod, performance, recordStart, recordStop.`,
         );
     }
   }
@@ -713,6 +1331,40 @@ export interface DevtoolsServiceApi {
   runAction(input: DevtoolsActionInput): Promise<DevtoolsActionOutput>;
   enableRemoteDebug?(input?: DevtoolsRemoteDebugInput): Promise<DevtoolsRemoteDebugResult>;
   waitForRemoteDebug?(timeoutMs?: number): Promise<Omit<DevtoolsRemoteDebugResult, 'qrCodePath'>>;
+  getDataDir?(): string;
+}
+
+function compareAssertValues(actual: string, expected: string, operator: string): boolean {
+  switch (operator) {
+    case 'ne':
+      return actual !== expected;
+    case 'contains':
+      return actual.includes(expected);
+    case 'gt':
+      return Number(actual) > Number(expected);
+    case 'lt':
+      return Number(actual) < Number(expected);
+    case 'gte':
+      return Number(actual) >= Number(expected);
+    case 'lte':
+      return Number(actual) <= Number(expected);
+    case 'regex':
+      try {
+        return new RegExp(expected).test(actual);
+      } catch {
+        return false;
+      }
+    case 'eq':
+    default:
+      return actual === expected;
+  }
+}
+
+function resolveVisualBaseline(service: DevtoolsServiceApi, name: string, extension: string): string {
+  if (path.isAbsolute(name)) return name;
+  const baseDir = service.getDataDir?.() ?? process.cwd();
+  const safeName = name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'baseline';
+  return path.join(baseDir, 'visual-baselines', `${safeName}${extension}`);
 }
 
 export interface DevtoolsCaseStepOutcome {
@@ -817,6 +1469,251 @@ export async function runDevtoolsCaseStep(
         details: { ...waited },
       };
     }
+    case 'assertNoException': {
+      const log = await service.runAction({ action: 'exceptionLog' });
+      const entries = (log.result as { entries?: unknown[] } | null)?.entries ?? [];
+      if (entries.length > 0) {
+        const first = entries[0] as { message?: unknown } | undefined;
+        throw new PluginError(
+          'DEVTOOLS_EXCEPTION_FOUND',
+          `Mini program exception captured: ${String(first?.message ?? '').slice(0, 300) || 'unknown error'}`,
+          JSON.stringify(entries.slice(0, 3)).slice(0, 2000),
+        );
+      }
+      return { message: 'No mini program exception was captured.', details: { exceptions: 0 } };
+    }
+    case 'assertConsole': {
+      if (!step.text?.trim()) {
+        throw new PluginError('DEVTOOLS_TEXT_REQUIRED', 'text is required for the devtools assertConsole command.');
+      }
+      const expectedText = step.text;
+      const level = step.value?.trim().toLowerCase();
+      return await pollDevtoolsUntil(
+        timeoutMs,
+        async () => {
+          const log = await service.runAction({ action: 'consoleLog' });
+          const entries = (log.result as { entries?: unknown[] } | null)?.entries ?? [];
+          const matched = entries.filter((entry) => {
+            const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+            const type = String(record.type ?? record.level ?? '').toLowerCase();
+            if (level && type !== level) return false;
+            return JSON.stringify(entry ?? null).includes(expectedText);
+          });
+          if (matched.length > 0) {
+            return {
+              ok: true,
+              message: `Console output matched "${expectedText}"${level ? ` (${level})` : ''}.`,
+              details: { expected: expectedText, level: level ?? null, matched: matched.length, sample: matched.slice(-3) },
+            };
+          }
+          return { ok: false, detail: `Captured console entries: ${entries.length}` };
+        },
+        'DEVTOOLS_CONSOLE_NOT_FOUND',
+        `Console output containing "${expectedText}" was not found`,
+      );
+    }
+    case 'assertNetwork': {
+      if (!step.text?.trim()) {
+        throw new PluginError('DEVTOOLS_TEXT_REQUIRED', 'text is required for the devtools assertNetwork command.');
+      }
+      const expectedText = step.text;
+      const expectedStatus = step.value?.trim();
+      return await pollDevtoolsUntil(
+        timeoutMs,
+        async () => {
+          const log = await service.runAction({ action: 'networkLog' });
+          const entries = (log.result as { entries?: unknown[] } | null)?.entries ?? [];
+          const matched = entries.filter((entry) => {
+            const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+            if (!String(record.url ?? '').includes(expectedText)) return false;
+            if (expectedStatus !== undefined && expectedStatus !== '') {
+              return String(record.statusCode ?? '') === expectedStatus;
+            }
+            return true;
+          });
+          if (matched.length > 0) {
+            const last = matched[matched.length - 1] as Record<string, unknown>;
+            return {
+              ok: true,
+              message: `Network request matched "${expectedText}"${expectedStatus ? ` with status ${expectedStatus}` : ''}.`,
+              details: {
+                expected: expectedText,
+                expectedStatus: expectedStatus ?? null,
+                url: last.url ?? null,
+                statusCode: last.statusCode ?? null,
+                matched: matched.length,
+              },
+            };
+          }
+          const summary = entries
+            .slice(-5)
+            .map((entry) => {
+              const record = entry as Record<string, unknown>;
+              return `${String(record.method ?? 'GET')} ${String(record.url ?? '')}${record.statusCode !== undefined ? ` -> ${String(record.statusCode)}` : ''}`;
+            })
+            .join(' | ');
+          return { ok: false, detail: `Captured network entries: ${summary || '(none)'}` };
+        },
+        'DEVTOOLS_NETWORK_NOT_FOUND',
+        `Network request containing "${expectedText}" was not found`,
+      );
+    }
+    case 'assertExists': {
+      if (!step.selector?.trim()) {
+        throw new PluginError('DEVTOOLS_SELECTOR_REQUIRED', 'selector is required for the devtools assertExists command.');
+      }
+      return await pollDevtoolsUntil(
+        timeoutMs,
+        async () => {
+          const query = await service.runAction({ action: 'query', selector: step.selector, all: true });
+          const result = query.result as { count?: unknown; elements?: unknown[] } | null;
+          const count = Number(result?.count ?? result?.elements?.length ?? 0);
+          if (count > 0) {
+            return { ok: true, message: `Element "${step.selector}" exists (${count}).`, details: { selector: step.selector, count } };
+          }
+          return { ok: false, detail: `No element matches ${step.selector}` };
+        },
+        'DEVTOOLS_ELEMENT_NOT_FOUND',
+        `Element "${step.selector}" did not appear`,
+      );
+    }
+    case 'assertNotExists': {
+      if (!step.selector?.trim()) {
+        throw new PluginError('DEVTOOLS_SELECTOR_REQUIRED', 'selector is required for the devtools assertNotExists command.');
+      }
+      return await pollDevtoolsUntil(
+        timeoutMs,
+        async () => {
+          const query = await service.runAction({ action: 'query', selector: step.selector, all: true });
+          const result = query.result as { count?: unknown; elements?: unknown[] } | null;
+          const count = Number(result?.count ?? result?.elements?.length ?? 0);
+          if (count === 0) {
+            return { ok: true, message: `Element "${step.selector}" is absent.`, details: { selector: step.selector, count: 0 } };
+          }
+          return { ok: false, detail: `Found ${count} element(s) for ${step.selector}` };
+        },
+        'DEVTOOLS_ELEMENT_FOUND',
+        `Element "${step.selector}" was still present`,
+      );
+    }
+    case 'waitForFunction': {
+      if (!step.script?.trim()) {
+        throw new PluginError('DEVTOOLS_SCRIPT_REQUIRED', 'script is required for the devtools waitForFunction command.');
+      }
+      const expected = step.value;
+      return await pollDevtoolsUntil(
+        timeoutMs,
+        async () => {
+          const evaluated = await service.runAction({ action: 'evaluate', script: step.script });
+          const value = evaluated.result;
+          const actual = value === null || value === undefined
+            ? ''
+            : typeof value === 'object'
+              ? JSON.stringify(value)
+              : String(value);
+          const ok = expected === undefined ? Boolean(value) : actual === expected;
+          if (ok) {
+            return { ok: true, message: `waitForFunction satisfied (${actual.slice(0, 120)}).`, details: { expected: expected ?? '(truthy)', actual } };
+          }
+          return { ok: false, detail: `waitForFunction returned ${actual.slice(0, 300)}` };
+        },
+        'DEVTOOLS_WAIT_FUNCTION_TIMEOUT',
+        `waitForFunction condition was not satisfied within ${timeoutMs}ms`,
+      );
+    }
+    case 'assertWxml': {
+      const baselineName = step.baseline?.trim();
+      if (!baselineName) {
+        throw new PluginError('DEVTOOLS_BASELINE_REQUIRED', 'baseline is required for the devtools assertWxml command.');
+      }
+      const snapshot = await service.runAction({ action: 'wxml' });
+      const snapshotPath = (snapshot.result as { path?: string } | null)?.path;
+      if (!snapshotPath) {
+        throw new PluginError('DEVTOOLS_WXML_FAILED', 'The current page WXML could not be captured.');
+      }
+      const current = normalizeWxmlStructure(await readFile(snapshotPath, 'utf8'));
+      const baselinePath = resolveVisualBaseline(service, baselineName, '.wxml');
+      if (!existsSync(baselinePath)) {
+        await mkdir(path.dirname(baselinePath), { recursive: true });
+        await writeFile(baselinePath, current, 'utf8');
+        return {
+          message: `WXML baseline created at ${baselinePath}.`,
+          details: { baseline: baselinePath, created: true, snapshot: snapshotPath },
+          evidence: [{ kind: 'devtools-wxml', path: snapshotPath }],
+        };
+      }
+      const baseline = normalizeWxmlStructure(await readFile(baselinePath, 'utf8'));
+      if (baseline === current) {
+        return {
+          message: `WXML structure matches baseline "${baselineName}".`,
+          details: { baseline: baselinePath, snapshot: snapshotPath },
+          evidence: [{ kind: 'devtools-wxml', path: snapshotPath }],
+        };
+      }
+      const baselineLines = baseline.split(/(?=<)/);
+      const currentLines = current.split(/(?=<)/);
+      let firstDiff = 0;
+      while (firstDiff < baselineLines.length && firstDiff < currentLines.length && baselineLines[firstDiff] === currentLines[firstDiff]) {
+        firstDiff += 1;
+      }
+      throw new PluginError(
+        'DEVTOOLS_WXML_CHANGED',
+        `WXML structure differs from baseline "${baselineName}" at node ${firstDiff + 1}.`,
+        JSON.stringify({
+          baseline: baselinePath,
+          snapshot: snapshotPath,
+          baselineNode: baselineLines[firstDiff]?.slice(0, 300) ?? '(end)',
+          currentNode: currentLines[firstDiff]?.slice(0, 300) ?? '(end)',
+        }),
+      );
+    }
+    case 'assertScreenshot': {
+      const baselineName = step.baseline?.trim();
+      if (!baselineName) {
+        throw new PluginError('DEVTOOLS_BASELINE_REQUIRED', 'baseline is required for the devtools assertScreenshot command.');
+      }
+      const baselinePath = resolveVisualBaseline(service, baselineName, '.png');
+      const shot = await service.runAction({ action: 'screenshot' });
+      const shotPath = (shot.result as { path?: string } | null)?.path;
+      if (!shotPath) {
+        throw new PluginError('DEVTOOLS_SCREENSHOT_FAILED', 'Mini program screenshot was not saved.');
+      }
+      if (!existsSync(baselinePath)) {
+        await mkdir(path.dirname(baselinePath), { recursive: true });
+        await copyFile(shotPath, baselinePath);
+        return {
+          message: `Visual baseline created at ${baselinePath}.`,
+          details: { baseline: baselinePath, created: true, screenshot: shotPath },
+          evidence: [{ kind: 'devtools-screenshot', path: shotPath }, { kind: 'visual-baseline', path: baselinePath }],
+        };
+      }
+      const threshold = step.threshold ?? 0.001;
+      const diff = diffPng(await readFile(baselinePath), await readFile(shotPath));
+      if (!diff.sizeMismatch && diff.ratio <= threshold) {
+        return {
+          message: `Screenshot matches baseline (diff ${(diff.ratio * 100).toFixed(3)}% <= ${(threshold * 100).toFixed(3)}%).`,
+          details: { baseline: baselinePath, screenshot: shotPath, diffPixels: diff.diffPixels, totalPixels: diff.totalPixels, ratio: diff.ratio, threshold },
+          evidence: [{ kind: 'devtools-screenshot', path: shotPath }],
+        };
+      }
+      let diffPath: string | undefined;
+      if (diff.diff) {
+        diffPath = path.join(path.dirname(shotPath), `visual-diff-${Date.now()}.png`);
+        await writeFile(diffPath, diff.diff);
+      }
+      throw new PluginError(
+        'DEVTOOLS_VISUAL_DIFF',
+        `Screenshot differs from baseline "${baselineName}" by ${(diff.ratio * 100).toFixed(3)}% (threshold ${(threshold * 100).toFixed(3)}%).`,
+        JSON.stringify({
+          baseline: baselinePath,
+          screenshot: shotPath,
+          diff: diffPath ?? null,
+          diffPixels: diff.diffPixels,
+          totalPixels: diff.totalPixels,
+          sizeMismatch: diff.sizeMismatch,
+        }),
+      );
+    }
     case 'assertPage': {
       const expected = stripLeadingSlash(step.url?.trim() ?? '');
       if (!expected) {
@@ -867,6 +1764,7 @@ export async function runDevtoolsCaseStep(
         throw new PluginError('DEVTOOLS_VALUE_REQUIRED', 'value is required for the devtools assertData command.');
       }
       const expectedValue = step.value;
+      const operator = step.operator ?? 'eq';
       return await pollDevtoolsUntil(
         timeoutMs,
         async () => {
@@ -876,13 +1774,17 @@ export async function runDevtoolsCaseStep(
             : typeof data.result === 'object'
               ? JSON.stringify(data.result)
               : String(data.result);
-          if (actual === expectedValue) {
-            return { ok: true, message: `Page data ${step.dataPath} equals ${expectedValue}.`, details: { dataPath: step.dataPath, actual } };
+          if (compareAssertValues(actual, expectedValue, operator)) {
+            return {
+              ok: true,
+              message: `Page data ${step.dataPath} ${operator} ${expectedValue}.`,
+              details: { dataPath: step.dataPath, actual, operator },
+            };
           }
-          return { ok: false, detail: `Page data ${step.dataPath} is ${actual}, expected ${expectedValue}.` };
+          return { ok: false, detail: `Page data ${step.dataPath} is ${actual}, expected ${operator} ${expectedValue}.` };
         },
         'DEVTOOLS_DATA_MISMATCH',
-        `Page data ${step.dataPath} did not equal ${expectedValue}`,
+        `Page data ${step.dataPath} did not satisfy ${operator} ${expectedValue}`,
       );
     }
     default: {
@@ -902,6 +1804,9 @@ export async function runDevtoolsCaseStep(
         ...(step.includeData !== undefined ? { includeData: step.includeData } : {}),
         ...(step.all !== undefined ? { all: step.all } : {}),
         ...(step.ms !== undefined ? { ms: step.ms } : {}),
+        ...(step.mode !== undefined ? { mode: step.mode } : {}),
+        ...(step.region !== undefined ? { region: step.region } : {}),
+        ...(step.fps !== undefined ? { fps: step.fps } : {}),
       });
       const details = outcome.result && typeof outcome.result === 'object'
         ? { ...(outcome.result as Record<string, unknown>) }
@@ -909,7 +1814,9 @@ export async function runDevtoolsCaseStep(
       return {
         message: `Mini program ${command} completed.`,
         details,
-        ...(outcome.evidence ? { evidence: [{ kind: 'devtools-screenshot', path: outcome.evidence }] } : {}),
+        ...(outcome.evidence
+          ? { evidence: [{ kind: outcome.evidenceKind ?? 'devtools-screenshot', path: outcome.evidence }] }
+          : {}),
       };
     }
   }

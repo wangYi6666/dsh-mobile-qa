@@ -415,4 +415,177 @@ steps:
     expect(result.error?.code).toBe('DEVTOOLS_TEXT_NOT_FOUND');
     expect(result.evidence.some((entry) => entry.kind === 'devtools-screenshot')).toBe(true);
   });
+
+  it('extracts runtime variables and redacts page snapshots', async () => {
+    const scripts: string[] = [];
+    const launchPaths: string[] = [];
+    const devtools: DevtoolsServiceApi = {
+      async launch(input) {
+        launchPaths.push(input.projectPath);
+        return { projectPath: input.projectPath, autoPort: 9420, cliPath: 'cli', currentPage: 'pages/index/index', pageStack: [] };
+      },
+      async connect() {
+        return { projectPath: '', autoPort: 9420, cliPath: '', currentPage: '', pageStack: [] };
+      },
+      async disconnect() {},
+      async runAction(input) {
+        if (input.action === 'currentPage') {
+          return {
+            action: 'currentPage',
+            result: {
+              path: 'pages/index/index',
+              query: {},
+              data: { userName: '张三', loading: false, phone: '13800000000', nested: { idNo: '110101199001011234', note: 'ok' } },
+            },
+          };
+        }
+        if (input.action === 'evaluate') {
+          scripts.push(input.script ?? '');
+          return { action: 'evaluate', result: { patientCount: 2 } };
+        }
+        return { action: input.action, result: null };
+      },
+    };
+    const store = await RunStore.open(tempStorePath());
+    const runner = new TestRunner(makeFakeAdb(), store, devtools);
+    const testCase = parseCaseYaml(`
+id: TC-MP-EXTRACT
+name: extract
+variables:
+  projectPath: D:/mini
+steps:
+  - action: devtools
+    command: launch
+    projectPath: "\${projectPath}"
+  - action: devtools
+    command: evaluate
+    script: "function(){ return { patientCount: 2 }; }"
+    extract:
+      patientCount: details.patientCount
+  - action: devtools
+    command: evaluate
+    script: "function(){ return \${patientCount}; }"
+`);
+    const result = await runner.runCase(testCase);
+    expect(result.status).toBe('passed');
+    expect(launchPaths[0]).toBe('D:/mini');
+    expect(scripts[1]).toContain('return 2;');
+    const snapshot = (result.steps[1]?.details as { pageSnapshot?: { data?: Record<string, unknown> } } | undefined)?.pageSnapshot;
+    expect(snapshot?.data?.userName).toBe('***');
+    expect(snapshot?.data?.phone).toBe('***');
+    expect((snapshot?.data?.nested as Record<string, unknown> | undefined)?.idNo).toBe('***');
+    expect((snapshot?.data?.nested as Record<string, unknown> | undefined)?.note).toBe('ok');
+    expect(snapshot?.data?.loading).toBe(false);
+  });
+
+  it('instruments the launch project, collects coverage and enforces thresholds', async () => {
+    const launchPaths: string[] = [];
+    const devtools: DevtoolsServiceApi = {
+      async launch(input) {
+        launchPaths.push(input.projectPath);
+        return { projectPath: input.projectPath, autoPort: 9420, cliPath: 'cli', currentPage: 'pages/index/index', pageStack: [] };
+      },
+      async connect() {
+        return { projectPath: '', autoPort: 9420, cliPath: '', currentPage: '', pageStack: [] };
+      },
+      async disconnect() {},
+      async runAction(input) {
+        if (input.action === 'currentPage') return { action: 'currentPage', result: { path: 'pages/index/index', query: {} } };
+        if (input.action === 'pageData') return { action: 'pageData', result: false };
+        return { action: input.action, result: null };
+      },
+    };
+    let prepared = 0;
+    let collected = 0;
+    const mpCoverage = {
+      async prepare() {
+        prepared += 1;
+        return { sourcePath: 'D:/mini', instrumentedPath: 'D:/instr', fileCount: 1, instrumentedFiles: ['app.js'], skippedFiles: [] };
+      },
+      async collect() {
+        collected += 1;
+        return {
+          snapshot: { id: 7 },
+          summary: {
+            lines: { total: 10, covered: 4, pct: 40 },
+            statements: { total: 10, covered: 4, pct: 40 },
+            functions: { total: 2, covered: 1, pct: 50 },
+            branches: { total: 4, covered: 2, pct: 50 },
+            fileCount: 1,
+            files: [],
+          },
+          reportPath: 'D:/evidence/coverage.json',
+        };
+      },
+    };
+    const store = await RunStore.open(tempStorePath());
+    const testCase = parseCaseYaml(`
+id: TC-MP-COV
+name: coverage
+coverage:
+  projectPath: D:/mini
+  minLines: 50
+steps:
+  - action: devtools
+    command: launch
+    projectPath: D:/mini
+  - action: devtools
+    command: assertData
+    dataPath: loading
+    value: "false"
+`);
+    const runner = new TestRunner(makeFakeAdb(), store, devtools, mpCoverage as never);
+    const result = await runner.runCase(testCase);
+
+    expect(prepared).toBe(1);
+    expect(collected).toBe(1);
+    expect(launchPaths[0]).toBe('D:/instr');
+    expect(launchPaths[1]).toBe('D:/instr');
+    expect(result.status).toBe('failed');
+    expect(result.error?.code).toBe('COVERAGE_THRESHOLD');
+    expect(result.evidence.some((entry) => entry.kind === 'coverage')).toBe(true);
+  });
+
+  it('asserts captured console, network and exception logs', async () => {
+    const devtools: DevtoolsServiceApi = {
+      async launch() {
+        return { projectPath: '', autoPort: 9420, cliPath: '', currentPage: 'pages/index/index', pageStack: [] };
+      },
+      async connect() {
+        return { projectPath: '', autoPort: 9420, cliPath: '', currentPage: '', pageStack: [] };
+      },
+      async disconnect() {},
+      async runAction(input) {
+        if (input.action === 'consoleLog') {
+          return { action: 'consoleLog', result: { count: 1, entries: [{ type: 'warn', args: ['deprecated api'] }] } };
+        }
+        if (input.action === 'networkLog') {
+          return { action: 'networkLog', result: { count: 1, entries: [{ url: 'https://example/applet/getInfo', method: 'GET', statusCode: 200 }] } };
+        }
+        if (input.action === 'exceptionLog') return { action: 'exceptionLog', result: { count: 0, entries: [] } };
+        if (input.action === 'currentPage') return { action: 'currentPage', result: { path: 'pages/index/index', query: {} } };
+        return { action: input.action, result: null };
+      },
+    };
+    const testCase = parseCaseYaml(`
+id: TC-MP-LOGS
+name: logs
+steps:
+  - action: devtools
+    command: assertConsole
+    text: deprecated
+    value: warn
+  - action: devtools
+    command: assertNetwork
+    text: /applet/getInfo
+    value: "200"
+  - action: devtools
+    command: assertNoException
+`);
+    const store = await RunStore.open(tempStorePath());
+    const runner = new TestRunner(makeFakeAdb(), store, devtools);
+    const result = await runner.runCase(testCase);
+    expect(result.status).toBe('passed');
+    expect(result.steps.every((step) => step.status === 'passed')).toBe(true);
+  });
 });

@@ -1084,6 +1084,7 @@ export class DeliverableService {
 
     const stepRows: Array<Record<string, string | number>> = [];
     const snapshotRows: Array<Record<string, string | number>> = [];
+    const perfRows: Array<Record<string, string | number>> = [];
     for (const run of runs) {
       for (const step of run.steps) {
         const details = (step.details ?? {}) as Record<string, unknown>;
@@ -1101,8 +1102,25 @@ export class DeliverableService {
           status: stepStatusLabel(step.status),
           message: step.message ?? '',
           page: page && typeof page.path === 'string' ? page.path : '',
+          durationMs: step.durationMs,
           evidence: step.evidence.map((entry) => entry.path).join('\n'),
         });
+        if (command === 'performance') {
+          const perfText = JSON.stringify({
+            entries: details.entries ?? [],
+            memory: details.memory ?? null,
+            system: details.system ?? null,
+          });
+          perfRows.push({
+            runId: run.id,
+            caseId: run.caseId,
+            caseName: run.caseName,
+            step: step.stepIndex + 1,
+            description: step.description ?? '',
+            page: page && typeof page.path === 'string' ? page.path : '',
+            metrics: perfText.length > 8000 ? `${perfText.slice(0, 8000)}…` : perfText,
+          });
+        }
         if (page) {
           const data = page.data;
           const dataText = data === undefined ? '' : JSON.stringify(data);
@@ -1134,6 +1152,7 @@ export class DeliverableService {
         { header: '结果', key: 'status', width: 10 },
         { header: '结果信息', key: 'message', width: 48 },
         { header: '页面路径', key: 'page', width: 30 },
+        { header: '耗时(ms)', key: 'durationMs', width: 10 },
         { header: '证据', key: 'evidence', width: 46 },
       ],
       stepRows,
@@ -1154,6 +1173,22 @@ export class DeliverableService {
       ],
       snapshotRows,
     );
+    if (perfRows.length > 0) {
+      addSheet(
+        workbook,
+        '性能快照',
+        [
+          { header: '执行记录', key: 'runId', width: 34 },
+          { header: '用例编号', key: 'caseId', width: 18 },
+          { header: '用例名称', key: 'caseName', width: 30 },
+          { header: '步骤', key: 'step', width: 8 },
+          { header: '步骤描述', key: 'description', width: 36 },
+          { header: '页面路径', key: 'page', width: 30 },
+          { header: '性能指标', key: 'metrics', width: 80 },
+        ],
+        perfRows,
+      );
+    }
     await workbook.xlsx.writeFile(filePath);
   }
 
@@ -1306,7 +1341,7 @@ export class DeliverableService {
         ? ['- `10_白盒覆盖率报告.docx`：白盒覆盖率报告', '- `11_白盒覆盖率数据.xlsx`：白盒覆盖率数据']
         : []),
       ...(runs.some((run) => run.serial === 'devtools' || run.steps.some((step) => step.action === 'devtools'))
-        ? ['- `12_小程序白盒记录.xlsx`：小程序白盒记录（运行记录、断言与步骤、页面数据快照）']
+        ? ['- `12_小程序白盒记录.xlsx`：小程序白盒记录（运行记录、断言与步骤、页面数据快照、性能快照）']
         : []),
       '- `07_自动化脚本/`：YAML 用例',
       ...(input.includeEvidence !== false ? ['- `evidence/`：测试证据'] : []),

@@ -78,8 +78,16 @@ export { IosWdaClient } from './ios-wda.js';
 export { createIosTools } from './ios-tools.js';
 export { DevtoolsService } from './devtools.js';
 export { createDevtoolsTools } from './devtools-tools.js';
-export { MiniProgramCoverageService, instrumentMiniProgramProject, summarizeMiniProgramCoverage } from './mp-coverage.js';
+export {
+  MiniProgramCoverageService,
+  instrumentMiniProgramProject,
+  summarizeMiniProgramCoverage,
+  evaluateCoverageThresholds,
+  normalizeRawCoverage,
+} from './mp-coverage.js';
 export { createMpCoverageTools } from './mp-coverage-tools.js';
+export { diffPng, normalizeWxmlStructure } from './visual.js';
+export { isSensitiveKey, redactSensitive } from './privacy.js';
 
 interface DashboardWebServer {
   register(route: {
@@ -299,7 +307,7 @@ export function apply(ctx: Context, config: Config) {
     autoPort: resolvedConfig.devtoolsAutoPort,
     dataDir: resolvedConfig.dataDir,
   });
-  const runService = new RunService(adb, resolvedConfig, devtools);
+  let runService: RunService;
   const mpCoverage = new MiniProgramCoverageService({
     runAction: (input) => devtools.runAction({
       action: input.action,
@@ -308,6 +316,7 @@ export function apply(ctx: Context, config: Config) {
     getStore: () => runService.getStore(),
     dataDir: resolvedConfig.dataDir,
   });
+  runService = new RunService(adb, resolvedConfig, devtools, mpCoverage);
   const recorder = new CaseRecorder(resolvedConfig.casesDir);
   const defects = new DefectService(runService);
   const performance = new PerformanceService(adb, runService);

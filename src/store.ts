@@ -216,6 +216,7 @@ export interface CoverageSnapshot {
   branches: CoverageMetric;
   fileCount: number;
   details: CoverageFileCoverage[];
+  rawCoveragePath?: string;
 }
 
 export interface CreateCoverageSnapshotInput {
@@ -229,6 +230,7 @@ export interface CreateCoverageSnapshotInput {
   branches: CoverageMetric;
   fileCount: number;
   details?: CoverageFileCoverage[];
+  rawCoveragePath?: string;
 }
 
 export interface CoverageFilter {
@@ -435,6 +437,7 @@ function rowToCoverageSnapshot(row: Row): CoverageSnapshot {
     branches: coverageMetricFromRow(row, 'branches'),
     fileCount: requiredNumber(row.file_count),
     details: parseJsonValue<CoverageFileCoverage[]>(row.details_json, []),
+    ...(optionalString(row.raw_coverage_path) ? { rawCoveragePath: optionalString(row.raw_coverage_path) } : {}),
   };
 }
 
@@ -645,7 +648,8 @@ CREATE TABLE IF NOT EXISTS coverage_snapshots (
   branches_covered INTEGER NOT NULL,
   branches_pct REAL NOT NULL,
   file_count INTEGER NOT NULL,
-  details_json TEXT
+  details_json TEXT,
+  raw_coverage_path TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_coverage_project ON coverage_snapshots(project_name, captured_at DESC);
 
@@ -708,6 +712,9 @@ export class RunStore {
     const coverageColumns = this.queryAll<Row>('PRAGMA table_info(coverage_snapshots)');
     if (!coverageColumns.some((column) => column.name === 'details_json')) {
       this.run('ALTER TABLE coverage_snapshots ADD COLUMN details_json TEXT');
+    }
+    if (!coverageColumns.some((column) => column.name === 'raw_coverage_path')) {
+      this.run('ALTER TABLE coverage_snapshots ADD COLUMN raw_coverage_path TEXT');
     }
   }
 
@@ -1156,8 +1163,8 @@ export class RunStore {
       `INSERT INTO coverage_snapshots
        (project_name, project_root, summary_path, captured_at,
         lines_total, lines_covered, lines_pct, statements_total, statements_covered, statements_pct,
-        functions_total, functions_covered, functions_pct, branches_total, branches_covered, branches_pct, file_count, details_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        functions_total, functions_covered, functions_pct, branches_total, branches_covered, branches_pct, file_count, details_json, raw_coverage_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.projectName,
         input.projectRoot,
@@ -1177,6 +1184,7 @@ export class RunStore {
         input.branches.pct,
         input.fileCount,
         JSON.stringify(input.details ?? []),
+        input.rawCoveragePath ?? null,
       ],
     );
     await this.persist();

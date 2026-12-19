@@ -110,5 +110,60 @@ export function createMpCoverageTools(service: MiniProgramCoverageService) {
         }
       },
     }),
+
+    defineTool({
+      name: 'devtools_coverage_merge',
+      description: 'Merge raw coverage from multiple mini program coverage snapshots into a new snapshot with per-file details, and optionally evaluate minimum coverage thresholds (line/statement/function/branch percentage).',
+      parameters: {
+        snapshotIds: { type: 'array', items: { type: 'integer' }, description: 'Coverage snapshot ids to merge (at least one).' },
+        projectName: { type: 'string', description: 'Optional project name for the merged snapshot. Defaults to the first snapshot project.' },
+        minLines: { type: 'number', description: 'Optional minimum line coverage percentage (0-100).' },
+        minStatements: { type: 'number', description: 'Optional minimum statement coverage percentage (0-100).' },
+        minFunctions: { type: 'number', description: 'Optional minimum function coverage percentage (0-100).' },
+        minBranches: { type: 'number', description: 'Optional minimum branch coverage percentage (0-100).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ...baseOutput,
+            snapshot: { type: 'json' },
+            summary: { type: 'json' },
+            gate: { type: 'json' },
+          },
+        },
+        render: renderResult,
+      },
+      async execute(args) {
+        const rawIds = Array.isArray(args.snapshotIds) ? args.snapshotIds : [];
+        const snapshotIds = rawIds.filter((id): id is number => typeof id === 'number' && Number.isInteger(id));
+        if (snapshotIds.length === 0) {
+          throw new ToolArgsError(['snapshotIds must contain at least one integer coverage snapshot id.']);
+        }
+        const thresholds: { lines?: number; statements?: number; functions?: number; branches?: number } = {
+          ...(typeof args.minLines === 'number' ? { lines: args.minLines } : {}),
+          ...(typeof args.minStatements === 'number' ? { statements: args.minStatements } : {}),
+          ...(typeof args.minFunctions === 'number' ? { functions: args.minFunctions } : {}),
+          ...(typeof args.minBranches === 'number' ? { branches: args.minBranches } : {}),
+        };
+        try {
+          const result = await service.merge({
+            snapshotIds,
+            ...(args.projectName ? { projectName: args.projectName } : {}),
+            ...(Object.keys(thresholds).length > 0 ? { thresholds } : {}),
+          });
+          return {
+            ok: true,
+            snapshot: toJsonValue(result.snapshot),
+            summary: toJsonValue(result.summary),
+            ...(result.gate ? { gate: toJsonValue(result.gate) } : {}),
+          };
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          return { ok: false, error: toToolError(error) };
+        }
+      },
+    }),
   ];
 }

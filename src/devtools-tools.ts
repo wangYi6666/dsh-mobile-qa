@@ -216,27 +216,30 @@ export function createDevtoolsTools(service: DevtoolsService) {
 
     defineTool({
       name: 'devtools_action',
-      description: 'Operate the connected WeChat mini program in the DevTools simulator: read the current page and page data, navigate, query WXML elements, tap or input by selector, evaluate source functions, call/mock wx APIs and capture screenshots. Selectors use mini program syntax such as "#id", ".class", "view.search input" or "text=搜索".',
+      description: 'Operate the connected WeChat mini program in the DevTools simulator: read the current page and page data, navigate, query WXML elements, tap or input by selector, evaluate source functions, call/mock wx APIs, capture screenshots, collect console/exception/network logs, read WXML/perf metrics and start/stop screen recording. Selectors use mini program syntax such as "#id", ".class", "view.search input" or "text=搜索".',
       parameters: {
         action: {
           type: 'string',
           required: true,
-          description: 'Action: currentPage, pageStack, navigate, waitFor, query, tap, input, pageData, evaluate, callWx, mockWx, restoreWx, screenshot.',
+          description: 'Action: currentPage, pageStack, navigate, waitFor, query, tap, input, pageData, evaluate, callWx, mockWx, restoreWx, screenshot, longPress, scroll, callMethod, consoleLog, exceptionLog, networkLog, clearLogs, startCapture, wxml, performance, recordStart, recordStop.',
         },
-        selector: { type: 'string', description: 'WXML selector for query/tap/input/waitFor.' },
+        selector: { type: 'string', description: 'WXML selector for query/tap/input/waitFor/longPress.' },
         index: { type: 'integer', description: 'Zero-based match index when a selector matches multiple elements.' },
-        value: { type: 'string', description: 'Text value for input.' },
+        value: { type: 'string', description: 'Text value for input; scrollTop for scroll.' },
         url: { type: 'string', description: 'Mini program page path for navigate, for example /pages/index/index.' },
         navigateType: { type: 'string', description: 'navigateTo (default), redirectTo, reLaunch, switchTab or navigateBack.' },
         script: { type: 'string', description: 'JS function source for evaluate, for example "function(){ return getApp().globalData }".' },
-        argsJson: { type: 'string', description: 'Optional JSON array of arguments for evaluate/callWx/mockWx.' },
-        method: { type: 'string', description: 'wx API method name for callWx/mockWx/restoreWx, for example "getSystemInfoSync".' },
+        argsJson: { type: 'string', description: 'Optional JSON array of arguments for evaluate/callWx/mockWx/callMethod.' },
+        method: { type: 'string', description: 'wx API method name for callWx/mockWx/restoreWx, or page method name for callMethod.' },
         resultJson: { type: 'string', description: 'Mock result JSON for mockWx.' },
         dataPath: { type: 'string', description: 'Optional dotted data path for pageData.' },
         includeWxml: { type: 'boolean', description: 'Include element WXML in query results.' },
         includeData: { type: 'boolean', description: 'Include page data in currentPage results.' },
         all: { type: 'boolean', description: 'For query: default true returns all matches; false returns the first match only.' },
-        ms: { type: 'integer', description: 'Wait duration for waitFor when no selector is given.' },
+        ms: { type: 'integer', description: 'Wait duration for waitFor when no selector is given; frame interval for recordStart (frames mode).' },
+        mode: { type: 'string', description: 'For recordStart: "frames" (screenshot sequence, default) or "screen" (on Windows, ffmpeg gdigrab screen capture at fps).' },
+        region: { type: 'string', description: 'For recordStart mode=screen: capture rectangle "x,y,w,h" in screen coordinates.' },
+        fps: { type: 'integer', description: 'For recordStart mode=screen: capture frame rate, 1..60. Default 20.' },
       },
       output: {
         schema: {
@@ -275,6 +278,9 @@ export function createDevtoolsTools(service: DevtoolsService) {
             ...(args.includeData !== undefined ? { includeData: args.includeData } : {}),
             ...(args.all !== undefined ? { all: args.all } : {}),
             ...(args.ms !== undefined ? { ms: args.ms } : {}),
+            ...(args.mode !== undefined ? { mode: args.mode } : {}),
+            ...(args.region !== undefined ? { region: args.region } : {}),
+            ...(args.fps !== undefined ? { fps: args.fps } : {}),
           });
           return {
             ok: true,

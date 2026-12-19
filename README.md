@@ -13,7 +13,7 @@
 - Android 真机链路已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上完成真实设备验证。
 - Windows OCR 已在真实 Android 截图上验证，并接入 `tapText` 的自动回退链。
 - iOS 已实现 WebDriverAgent 客户端和状态/截图/点击工具，尚未在真实 iOS 设备上验证。
-- 仓库持续维护中；当前插件版本为 `0.14.1`。
+- 仓库持续维护中；当前插件版本为 `0.15.0`。
 
 基本信息：
 
@@ -141,7 +141,7 @@ DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试�
 
 **方式 A：使用发布包（推荐给测试使用者）**
 
-维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.14.1.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
+维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.15.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
 
 **方式 B：从源码构建**
 
@@ -159,7 +159,7 @@ pnpm pack --pack-destination dist
 然后安装到 DSH profile：
 
 ```powershell
-dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.14.1.tgz
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.15.0.tgz
 ```
 
 > `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-mobile-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。`desktop` profile 由 Electron 桌面端独占管理，普通 `dsh plugin` CLI 可能被拒绝（`profile "desktop" is managed exclusively by the Electron application`）；此时请使用桌面端 **Plugins** 页面安装本地 tgz，或使用桌面端自带的 CLI。
@@ -549,9 +549,10 @@ phone_run_case_multi({
 | `devtools_connect` | 连接已开启的自动化端口（WebSocket 端点） |
 | `devtools_remote` | 真机调试：默认自动连接手机（自动真机调试），可回退二维码并等待扫码连接 |
 | `devtools_coverage_prepare` | 为小程序源码生成插桩副本（Istanbul，行/分支级覆盖率） |
-| `devtools_coverage_collect` | 采集插桩副本运行时覆盖率并保存快照（含按文件明细） |
+| `devtools_coverage_collect` | 采集插桩副本运行时覆盖率并保存快照（含按文件明细与原始覆盖率） |
+| `devtools_coverage_merge` | 合并多次覆盖率快照并可选校验阈值 |
 | `devtools_disconnect` | 断开自动化连接 |
-| `devtools_action` | 操作小程序页面：查询元素、点击、输入、导航、读页面数据、求值、mock wx API、截图等 |
+| `devtools_action` | 操作小程序页面：查询元素、点击/长按/滚动/输入、导航、读页面数据、求值、mock wx API、截图/WXML、采集 console/异常/网络日志、性能指标、录屏等 |
 
 ## 用例示例和运行
 
@@ -785,6 +786,77 @@ steps:
 
 断言命令会按 `timeoutMs`（默认 5000ms）轮询；断言失败时保存小程序截图作为失败证据，通过时保存最终截图。
 
+### 扩展断言、交互与诊断
+
+`devtools` 步骤还支持：
+
+| 命令 | 说明 |
+|---|---|
+| `assertConsole` | 断言控制台日志包含 `text`（可用 `value` 限定级别如 warn/error） |
+| `assertNetwork` | 断言网络请求 URL 包含 `text`（可用 `value` 断言 HTTP 状态码） |
+| `assertNoException` | 断言没有未捕获异常 |
+| `assertExists` / `assertNotExists` | 断言元素存在 / 不存在（`selector`） |
+| `waitForFunction` | 轮询 `script` 返回值；给定 `value` 时比较字符串结果，否则要求为真值 |
+| `assertWxml` | 与 WXML 结构基线比较（`baseline`；首次运行自动创建基线） |
+| `assertScreenshot` | 与截图基线比较（`baseline`、`threshold` 默认 0.001；首次运行自动创建基线） |
+| `longPress` | 长按元素（`selector`、`index`） |
+| `scroll` | 页面滚动到指定位置（`value` 为 scrollTop） |
+| `callMethod` | 调用页面方法（`method`、`argsJson`） |
+| `wxml` | 读取当前页面 WXML 并保存快照 |
+| `performance` | 读取 `wx.getPerformance()` 条目（route/firstRender/firstPaint 等）、系统信息与可用时的内存指标 |
+| `consoleLog` / `exceptionLog` / `networkLog` | 读取已采集的控制台日志、异常、网络请求 |
+| `clearLogs` | 清空已采集的日志与网络记录 |
+| `startCapture` | 重新挂载日志/网络采集钩子 |
+| `recordStart` / `recordStop` | 录屏。`mode: screen`（Windows）：ffmpeg gdigrab 屏幕区域捕获，`region: "x,y,w,h"`、`fps`（默认 20）→ 流畅 MP4；`mode: frames`（默认）：按 `ms` 间隔逐帧截图 → MP4（GIF 回退） |
+
+`assertData` 新增 `operator` 字段：`eq`（默认）、`ne`、`contains`、`gt`、`lt`、`gte`、`lte`、`regex`。
+
+日志与网络采集会在连接时自动挂载：`console`/`exception` 来自 automator 事件，网络请求通过对 `wx.request`/`wx.uploadFile` 的运行时包装记录（URL、方法、入参、状态码、响应、耗时、错误）。失败证据仍会保存截图。
+
+### 运行时变量提取（extract）
+
+任何步骤都可以通过 `extract` 从执行结果中提取变量，供后续步骤用 `${name}` 引用，路径相对于步骤结果对象（`message` / `details` / `evidence`）：
+
+```yaml
+  - action: devtools
+    command: evaluate
+    script: "function(){ var p = getCurrentPages().slice(-1)[0]; return { patientCount: (p.data.patients || []).length }; }"
+    extract:
+      patientCount: details.patientCount
+  - action: devtools
+    command: assertData
+    dataPath: patients
+    operator: regex
+    value: "^\\["
+```
+
+- 对象/数组值会以 JSON 字符串写入变量；提取路径不存在时该步骤失败（`CASE_EXTRACT_MISSING`）。
+- 用例的静态 `variables` 仍然可用；运行时变量会覆盖同名静态变量。
+
+### 用小例自动采集覆盖率（用例级）
+
+在用例顶层加 `coverage` 后，执行器会自动插桩、把 `devtools launch` 的 `projectPath` 改到插桩副本、运行结束后重新连接并采集覆盖率，写入 `coverage` 证据并校验阈值：
+
+```yaml
+coverage:
+  projectPath: D:/mini-YiDao
+  minLines: 30
+  minBranches: 20
+  # collect: false 可关闭（默认 true）
+steps:
+  - action: devtools
+    command: launch
+    projectPath: "${projectPath}"
+```
+
+- 阈值不满足时该次运行标记为失败（`COVERAGE_THRESHOLD`），步骤本身的执行记录保留。
+- 仅支持纯 devtools 用例；混合用例会跳过自动采集。
+- 多次运行的覆盖率可用 `devtools_coverage_merge({ snapshotIds: [3, 6], minLines: 40 })` 合并（基于采集时保存的原始覆盖率，按项目相对路径对齐文件）。
+
+### 页面数据快照脱敏
+
+步骤执行后的页面数据快照会自动屏蔽敏感字段（姓名、手机号、证件号、地址、头像地址、token 等）为 `***`；断言读取的仍是实时页面数据，不受脱敏影响。脱敏后的快照用于执行记录与 `12_小程序白盒记录.xlsx`。
+
 ### 小程序源码插桩覆盖率（行/分支级）
 
 插件通过 Istanbul 对小程序源码插桩，在开发者工具运行时采集 `globalThis.__coverage__`，得到行、语句、函数、分支覆盖率及按文件明细；原始源码不被修改。
@@ -811,9 +883,10 @@ devtools_coverage_collect({ sourcePath: "D:/mini-YiDao", instrumentedPath: "<ins
 - `devtools_launch`：复用已开启的自动化端口，否则用 CLI 启动并在超时内等待端口就绪；支持信任项目、自动化账号和 ticket。
 - `devtools_connect`：连接已经开启的自动化 WebSocket 端点（如 `ws://127.0.0.1:9420`）。
 - `devtools_remote`：默认自动真机调试（`auto=true`）：先 `Tool.resetRemoteDebug` 复位房间，再触发 `Tool.enableRemoteDebug {auto:true}` 并监听 `Tool.onRemoteDebugConnected`；`auto=false` 时调用 `Tool.enableRemoteDebug {auto:false}` 获取二维码（JPEG）并保存。`mode=enable` 触发，`mode=wait` 等待手机连接（超时返回 `timedOut`）。
-- `devtools_coverage_prepare` / `devtools_coverage_collect`：小程序源码插桩副本与运行时覆盖率采集。
+- `devtools_coverage_prepare` / `devtools_coverage_collect` / `devtools_coverage_merge`：小程序源码插桩副本、运行时覆盖率采集（含原始覆盖率文件）与多次快照合并/阈值校验。
 - `devtools_disconnect`：断开自动化连接，开发者工具中的项目窗口保持打开。
-- 截图与真机调试二维码保存到 `dataDir/evidence/<日期>/devtools/`。
+- 截图、WXML 快照、录制帧/GIF/MP4 与真机调试二维码保存到 `dataDir/evidence/<日期>/devtools/`；视觉基线保存在 `dataDir/visual-baselines/`。
+- 日志与网络采集在连接时自动挂载；`console`/`exception` 通过 automator 事件，网络请求通过运行时包装 `wx.request` / `wx.uploadFile`（需可写，DevTools 模拟器已实测）。
 
 限制：
 
@@ -821,7 +894,10 @@ devtools_coverage_collect({ sourcePath: "D:/mini-YiDao", instrumentedPath: "<ins
 - 使用开发者工具模拟器环境；真机调试已支持自动真机调试（`devtools_remote` 默认 `auto=true`，实测可自动连接手机）与二维码（`auto=false`）两种方式；连续多次自动连接可能因手机端调试会话未释放而超时，此时可先复位（工具已内置）或重新 `cli auto`/扫描二维码；小程序云测（Minium）尚未接入。
 - 启用真机调试后自动化会话会进入等待手机连接状态；未扫码前若需恢复模拟器自动化，可重新执行 `cli auto` 或重新 `devtools_launch`。
 - 行/分支级覆盖率通过源码插桩获得（Istanbul + `globalThis.__coverage__`），需要在插桩副本上运行；automator 的 CDP 协议本身不含 V8 Profiler/Debugger。
-- 交付包已提供 `12_小程序白盒记录.xlsx` 与测试总结报告“小程序白盒”章节（运行记录、步骤与断言、页面数据快照）；暂不含 sourcemap 还原和覆盖率阈值。
+- 交付包已提供 `12_小程序白盒记录.xlsx` 与测试总结报告“小程序白盒”章节（运行记录、步骤与断言、页面数据快照、性能快照）；暂不做 sourcemap 还原。
+- 内存指标：`wx.getPerformance().memory` 在开发者工具模拟器不可用（返回中缺少 memory），支持该 API 的真机/基础库会自动记录。
+- 录屏两种模式：`mode: screen` 在 Windows 上用 ffmpeg `gdigrab` 捕获指定屏幕区域（`region: "x,y,w,h"`，`fps` 默认 20），输出流畅的 H.264 MP4，需要开发者工具窗口可见且未被遮挡；`mode: frames` 为逐帧截图（间隔 `ms`），帧率受截图耗时限制（实测约 1 帧/秒），编码为 MP4，仅在没有 ffmpeg 时回退 GIF。
+- 插件依赖内置 `ffmpeg-static`（可用环境变量 `FFMPEG_PATH` 覆盖）；`ffmpeg-static` 在安装时下载平台二进制，离线安装可能需要预先放置 ffmpeg 并设置 `FFMPEG_PATH`。屏幕捕获模式的 `region` 需要按当前显示器布局填写（可用 Windows 截图/工具获取），暂不支持自动识别窗口区域。
 
 ## iOS WebDriverAgent 节点
 
@@ -979,7 +1055,7 @@ phone_list_project_test_runs({ projectName: "你的项目名" })
 交付包集成：
 
 - 已导入覆盖率快照时，生成 `10_白盒覆盖率报告.docx` 和 `11_白盒覆盖率数据.xlsx`；覆盖率工作簿包含 `覆盖率汇总` 和 `文件覆盖率明细` 工作表。
-- 存在 devtools 运行时，生成 `12_小程序白盒记录.xlsx`（`小程序运行`、`断言与步骤`、`页面数据快照`），并在 `05_测试总结报告.docx` 中加入“4. 小程序白盒”章节。
+- 存在 devtools 运行时，生成 `12_小程序白盒记录.xlsx`（`小程序运行`、`断言与步骤`、`页面数据快照`，含性能步骤时追加 `性能快照`），并在 `05_测试总结报告.docx` 中加入“4. 小程序白盒”章节。
 - 覆盖率报告中明确标注数据来源与使用限制。
 
 限制：
@@ -1230,6 +1306,7 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.13.0`：新增基于 WebDriverAgent 的 iOS 状态、截图和按文本点击工具。
 - `v0.14.0`：插件包名改为 `dsh-mobile-qa`，与 Git 仓库名保持一致；Cordis 内部 id 保持 `ai-phone-qa` 以兼容已有 profile。
 - `v0.14.1`：新增设备输入法规则：优先直接使用当前九键/全拼等输入法，不自动安装、切换或重置输入法；规则通过 DSH `systemPrompt` 注册。
+- `v0.15.0`：新增微信开发者工具小程序自动化与白盒能力：YAML `devtools` 步骤与断言、自动真机调试、Istanbul 源码插桩覆盖率（自动采集/合并/阈值）、交付包“小程序白盒”章节、console/异常/网络采集断言、运行时变量提取、页面快照脱敏、视觉回归、性能指标，以及 MP4 录屏（`mode: screen` 用内置 ffmpeg 屏幕捕获，`mode: frames` 截帧回退）。
 
 ## 许可证
 

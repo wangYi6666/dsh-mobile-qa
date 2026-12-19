@@ -4,6 +4,7 @@ import {
   caseSummary,
   loadCaseFile,
   resolveCasePath,
+  resolveCaseStepVariables,
   resolveCaseVariables,
   type CaseStep,
   type TestCase,
@@ -12,12 +13,42 @@ import type { ResolvedPhoneConfig } from './config.js';
 import { runDevtoolsCaseStep, type DevtoolsServiceApi } from './devtools.js';
 import { PluginError, isAbortError, toToolError, type ToolError } from './errors.js';
 import {
+  evaluateCoverageThresholds,
+  type CoverageGateResult,
+  type MiniProgramCoverageService,
+} from './mp-coverage.js';
+import { redactSensitive } from './privacy.js';
+import {
   RunStore,
   type EvidenceInput,
   type RunDetails,
   type RunRecord,
 } from './store.js';
 import { findTextMatches } from './ui-xml.js';
+
+interface CoveragePlan {
+  sourcePath: string;
+  instrumentedPath: string;
+  projectName?: string;
+  thresholds: { lines?: number; statements?: number; functions?: number; branches?: number };
+}
+
+function lookupOutcomePath(outcome: StepOutcome, rawPath: string): unknown {
+  const segments = rawPath.split('.').filter((segment) => segment.length > 0);
+  let current: unknown = outcome;
+  for (const segment of segments) {
+    if (current === null || current === undefined) return undefined;
+    if (Array.isArray(current)) {
+      const index = Number(segment);
+      if (!Number.isInteger(index) || index < 0) return undefined;
+      current = current[index];
+      continue;
+    }
+    if (typeof current !== 'object') return undefined;
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
 
 interface StepOutcome {
   message?: string;
@@ -113,6 +144,7 @@ export class TestRunner {
     private readonly adb: PhoneAdbApi,
     private readonly store: RunStore,
     private readonly devtools?: DevtoolsServiceApi,
+    private readonly mpCoverage?: MiniProgramCoverageService,
   ) {}
 
   private async executeStepWithRetry(
@@ -282,7 +314,7 @@ export class TestRunner {
         const outcome = await runDevtoolsCaseStep(devtools, step);
         const command = step.command.trim();
         const details: Record<string, unknown> = { ...(outcome.details ?? {}), command };
-        if (command === 'assertPage' || command === 'assertText' || command === 'assertData') {
+        if (command.startsWith('assert')) {
           details.assertion = true;
         }
         if (command !== 'disconnect') {
@@ -290,7 +322,11 @@ export class TestRunner {
             const page = await devtools.runAction({ action: 'currentPage', includeData: true });
             const result = page.result as Record<string, unknown> | null;
             if (result && typeof result === 'object' && typeof result.path === 'string') {
-              details.pageSnapshot = { path: result.path, query: result.query, data: result.data };
+              details.pageSnapshot = {
+                path: result.path,
+                query: result.query,
+                ...(result.data === undefined ? {} : { data: redactSensitive(result.data) }),
+              };
             }
           } catch {
             // The step may have closed the connection; the page snapshot is best effort.
@@ -375,9 +411,34 @@ export class TestRunner {
     let status: 'passed' | 'failed' | 'cancelled' = 'passed';
     let runError: ToolError | undefined;
     const deviceRequired = caseRequiresDevice(testCase);
+    const runtimeVariables: Record<string, string | number | boolean> = { ...testCase.variables };
+    let coveragePlan: CoveragePlan | null = null;
+    if (testCase.coverage && testCase.coverage.collect !== false && !deviceRequired) {
+      try {
+        coveragePlan = await this.prepareCoverage(testCase);
+      } catch (error) {
+        const coverageError = toToolError(error);
+        await this.store.finishRun({
+          runId: run.id,
+          status: 'failed',
+          endedAt: new Date().toISOString(),
+          error: coverageError,
+        });
+        const failed = await this.store.getRun(run.id);
+        if (failed) return failed;
+        return {
+          ...run,
+          status: 'failed',
+          endedAt: new Date().toISOString(),
+          error: coverageError,
+          steps: [],
+          evidence: [],
+        };
+      }
+    }
 
     for (let index = 0; index < testCase.steps.length; index += 1) {
-      const step = testCase.steps[index] as CaseStep;
+      const rawStep = testCase.steps[index] as CaseStep;
       if (controller.signal.aborted) {
         status = 'cancelled';
         runError = { code: 'RUN_CANCELLED', message: 'Run cancelled before the next step.' };
@@ -387,8 +448,12 @@ export class TestRunner {
       const startedAt = new Date().toISOString();
       const startedMs = Date.now();
 
+      let step: CaseStep = rawStep;
       try {
+        step = resolveCaseStepVariables(rawStep, runtimeVariables);
+        step = this.rewriteStepForCoverage(step, coveragePlan);
         const outcome = await this.executeStepWithRetry(step, serial, deviceRequired, controller.signal);
+        if (step.extract) this.applyExtract(step.extract, outcome, runtimeVariables);
         const endedAt = new Date().toISOString();
         await this.store.addStepResult({
           runId: run.id,
@@ -447,6 +512,28 @@ export class TestRunner {
       }
     }
 
+    if (coveragePlan && status !== 'cancelled') {
+      try {
+        const gate = await this.collectCoverage(run.id, coveragePlan);
+        if (status === 'passed' && gate.checks.length > 0 && !gate.passed) {
+          status = 'failed';
+          runError = {
+            code: 'COVERAGE_THRESHOLD',
+            message: `Coverage threshold not met: ${gate.checks
+              .filter((check) => !check.passed)
+              .map((check) => `${check.metric} ${check.actual.toFixed(2)}% < ${check.min}%`)
+              .join(', ')}.`,
+            details: JSON.stringify(gate.checks),
+          };
+        }
+      } catch (error) {
+        if (status === 'passed') {
+          status = 'failed';
+          runError = toToolError(error);
+        }
+      }
+    }
+
     if (status === 'passed') {
       try {
         if (deviceRequired) {
@@ -491,11 +578,105 @@ export class TestRunner {
     };
   }
 
+  private async prepareCoverage(testCase: TestCase): Promise<CoveragePlan | null> {
+    const config = testCase.coverage;
+    if (!config) return null;
+    if (!this.mpCoverage || !this.devtools) {
+      throw new PluginError('COVERAGE_NOT_CONFIGURED', 'Mini program coverage service is not available.');
+    }
+    const launchStep = testCase.steps.find(
+      (step): step is Extract<CaseStep, { action: 'devtools' }> =>
+        step.action === 'devtools' && step.command.trim() === 'launch' && Boolean(step.projectPath?.trim()),
+    );
+    let launchPath = launchStep?.projectPath?.trim() ?? '';
+    if (launchStep) {
+      try {
+        const resolvedStep = resolveCaseStepVariables(launchStep, testCase.variables);
+        if (resolvedStep.action === 'devtools' && resolvedStep.projectPath?.trim()) {
+          launchPath = resolvedStep.projectPath.trim();
+        }
+      } catch {
+        // Keep the unresolved path; runtime resolution will surface real variable errors.
+      }
+    }
+    const sourcePath = config.projectPath?.trim() || launchPath;
+    if (!sourcePath) {
+      throw new PluginError(
+        'COVERAGE_PROJECT_REQUIRED',
+        'coverage.projectPath or a devtools launch projectPath is required for coverage collection.',
+      );
+    }
+    const prepared = await this.mpCoverage.prepare({ projectPath: sourcePath });
+    return {
+      sourcePath: prepared.sourcePath,
+      instrumentedPath: prepared.instrumentedPath,
+      ...(config.projectName ? { projectName: config.projectName } : {}),
+      thresholds: {
+        ...(config.minLines !== undefined ? { lines: config.minLines } : {}),
+        ...(config.minStatements !== undefined ? { statements: config.minStatements } : {}),
+        ...(config.minFunctions !== undefined ? { functions: config.minFunctions } : {}),
+        ...(config.minBranches !== undefined ? { branches: config.minBranches } : {}),
+      },
+    };
+  }
+
+  private rewriteStepForCoverage(step: CaseStep, plan: CoveragePlan | null): CaseStep {
+    if (!plan || step.action !== 'devtools') return step;
+    if (step.command.trim() !== 'launch' || !step.projectPath?.trim()) return step;
+    if (path.resolve(step.projectPath) !== path.resolve(plan.sourcePath)) return step;
+    return { ...step, projectPath: plan.instrumentedPath };
+  }
+
+  private applyExtract(
+    extract: Record<string, string>,
+    outcome: StepOutcome,
+    variables: Record<string, string | number | boolean>,
+  ): void {
+    for (const [name, rawPath] of Object.entries(extract)) {
+      const value = lookupOutcomePath(outcome, rawPath.trim());
+      if (value === undefined) {
+        throw new PluginError(
+          'CASE_EXTRACT_MISSING',
+          `Extract path "${rawPath}" for variable "${name}" was not found in the step result.`,
+        );
+      }
+      variables[name] = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
+    }
+  }
+
+  private async collectCoverage(runId: string, plan: CoveragePlan): Promise<CoverageGateResult> {
+    if (!this.mpCoverage || !this.devtools) {
+      throw new PluginError('COVERAGE_NOT_CONFIGURED', 'Mini program coverage service is not available.');
+    }
+    try {
+      await this.devtools.launch({ projectPath: plan.instrumentedPath, timeoutMs: 60_000 });
+    } catch (error) {
+      throw new PluginError(
+        'COVERAGE_COLLECT_FAILED',
+        'Could not reconnect to the instrumented mini program to collect coverage.',
+        (error as Error).message,
+      );
+    }
+    const collected = await this.mpCoverage.collect({
+      sourcePath: plan.sourcePath,
+      instrumentedPath: plan.instrumentedPath,
+      ...(plan.projectName ? { projectName: plan.projectName } : {}),
+    });
+    const gate = evaluateCoverageThresholds(collected.summary, plan.thresholds);
+    await this.store.addEvidence(runId, null, 'coverage', collected.reportPath, {
+      snapshotId: collected.snapshot.id,
+      linesPct: collected.summary.lines.pct,
+      branchesPct: collected.summary.branches.pct,
+      gatePassed: gate.passed,
+      ...(gate.checks.length > 0 ? { checks: gate.checks } : {}),
+    });
+    return gate;
+  }
+
   private async launchCase(
     testCase: TestCase,
     options: RunCaseOptions = {},
   ): Promise<{ run: RunRecord; promise: Promise<RunDetails> }> {
-    const resolved = resolveCaseVariables(testCase);
     const controller = new AbortController();
     let detachExternalAbort: (() => void) | undefined;
     if (options.signal) {
@@ -507,7 +688,7 @@ export class TestRunner {
 
     let serial: string;
     try {
-      serial = caseRequiresDevice(resolved)
+      serial = caseRequiresDevice(testCase)
         ? await this.adb.resolveSerial(options.serial, controller.signal)
         : 'devtools';
     } catch (error) {
@@ -527,15 +708,15 @@ export class TestRunner {
     let run: RunRecord;
     try {
       run = await this.store.createRun({
-        caseId: resolved.id,
-        caseName: resolved.name,
+        caseId: testCase.id,
+        caseName: testCase.name,
         ...(options.casePath ? { casePath: options.casePath } : {}),
         serial,
-        totalSteps: resolved.steps.length,
+        totalSteps: testCase.steps.length,
         metadata: {
-          priority: resolved.priority,
-          type: resolved.type,
-          ...(resolved.source ? { source: resolved.source } : {}),
+          priority: testCase.priority,
+          type: testCase.type,
+          ...(testCase.source ? { source: testCase.source } : {}),
         },
       });
     } catch (error) {
@@ -545,7 +726,7 @@ export class TestRunner {
     }
     this.busySerials.set(serial, run.id);
 
-    const promise = this.executeRun(resolved, serial, run, controller).finally(() => {
+    const promise = this.executeRun(testCase, serial, run, controller).finally(() => {
       this.active.delete(run.id);
       this.busySerials.delete(serial);
       detachExternalAbort?.();
@@ -601,6 +782,7 @@ export class RunService {
     private readonly adb: PhoneAdbApi,
     private readonly config: ResolvedPhoneConfig,
     private readonly devtools?: DevtoolsServiceApi,
+    private readonly mpCoverage?: MiniProgramCoverageService,
   ) {}
 
   async getStore(): Promise<RunStore> {
@@ -616,7 +798,7 @@ export class RunService {
 
   async getRunner(): Promise<TestRunner> {
     const store = await this.getStore();
-    if (!this.runner) this.runner = new TestRunner(this.adb, store, this.devtools);
+    if (!this.runner) this.runner = new TestRunner(this.adb, store, this.devtools, this.mpCoverage);
     return this.runner;
   }
 
