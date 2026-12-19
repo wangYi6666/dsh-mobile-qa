@@ -338,6 +338,7 @@ async function writeSummaryDocx(
     cases: TestCase[];
     runs: RunDetails[];
     defects: DefectCandidate[];
+    coverageSnapshots?: CoverageSnapshot[];
   },
 ): Promise<void> {
   const children: Paragraph[] = [];
@@ -407,7 +408,58 @@ async function writeSummaryDocx(
     ]);
   }
 
-  children.push(new Paragraph({ text: '5. 测试结论', heading: HeadingLevel.HEADING_1 }));
+  children.push(new Paragraph({ text: '5. Web 测试', heading: HeadingLevel.HEADING_1 }));
+  const webRuns = input.runs.filter(
+    (run) => run.serial === 'web' || run.steps.some((step) => step.action === 'web'),
+  );
+  if (webRuns.length === 0) {
+    await addDocumentParagraphs(children, ['本次未包含网页自动化测试记录。']);
+  } else {
+    const webSteps = webRuns.flatMap((run) => run.steps);
+    const webAssertions = webSteps.filter(
+      (step) => (step.details as Record<string, unknown> | undefined)?.assertion === true,
+    );
+    const webPassedAssertions = webAssertions.filter((step) => step.status === 'passed').length;
+    const webSnapshots = (input.coverageSnapshots ?? []).filter((snapshot) => /^https?:\/\//i.test(snapshot.summaryPath));
+    const perfLines: string[] = [];
+    const metricsText = (value: unknown): string =>
+      typeof value === 'number' && Number.isFinite(value) ? String(Math.round(value * 100) / 100) : '-';
+    for (const step of webSteps) {
+      const details = (step.details ?? {}) as Record<string, unknown>;
+      const command = String(details.command ?? '');
+      if (command === 'performance' || command === 'assertPerformance') {
+        const metrics = ((details.metrics as Record<string, unknown> | undefined) ?? details) as Record<string, unknown>;
+        perfLines.push(
+          `网页性能指标：LCP ${metricsText(metrics.lcpMs)}ms，FCP ${metricsText(metrics.fcpMs)}ms，CLS ${metricsText(metrics.cls)}，TBT ${metricsText(metrics.tbtMs)}ms，TTFB ${metricsText(metrics.ttfbMs)}ms${typeof details.passed === 'boolean' ? `（阈值${details.passed ? '通过' : '未通过'}）` : ''}`,
+        );
+      }
+      if (command === 'lighthouse' || command === 'assertLighthouse') {
+        const scores = (details.scores as Record<string, unknown> | undefined) ?? {};
+        perfLines.push(
+          `Lighthouse：性能 ${metricsText(scores.performance)}，无障碍 ${metricsText(scores.accessibility)}，最佳实践 ${metricsText(scores.bestPractices)}，SEO ${metricsText(scores.seo)}${typeof details.passed === 'boolean' ? `（阈值${details.passed ? '通过' : '未通过'}）` : ''}`,
+        );
+      }
+    }
+    await addDocumentParagraphs(children, [
+      `网页自动化执行记录：${webRuns.length} 条`,
+      `步骤总数：${webSteps.length}`,
+      `断言数量：${webAssertions.length}（通过 ${webPassedAssertions}）`,
+      ...webRuns.map(
+        (run) => `${run.caseName}：${run.status === 'passed' ? '通过' : '未通过'}，${run.steps.length} 步，证据 ${run.evidence.length} 项`,
+      ),
+      ...(webSnapshots.length > 0
+        ? [
+            `网页 JS 覆盖率快照：${webSnapshots.length} 份`,
+            ...webSnapshots.map(
+              (snapshot) => `${snapshot.projectName}：行 ${snapshot.lines.pct}%、函数 ${snapshot.functions.pct}%、block 分支 ${snapshot.branches.pct}%、文件 ${snapshot.fileCount}（${snapshot.summaryPath}）`,
+            ),
+          ]
+        : []),
+      ...perfLines,
+    ]);
+  }
+
+  children.push(new Paragraph({ text: '6. 测试结论', heading: HeadingLevel.HEADING_1 }));
   let conclusion = '本次测试执行记录全部通过。';
   if (input.runs.length === 0) {
     conclusion = '本次未包含测试执行记录，仅整理测试计划与测试用例。';
@@ -1192,6 +1244,205 @@ export class DeliverableService {
     await workbook.xlsx.writeFile(filePath);
   }
 
+  private async writeWebWorkbook(
+    filePath: string,
+    runs: RunDetails[],
+    snapshots: CoverageSnapshot[],
+  ): Promise<void> {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'dsh-mobile-qa';
+    workbook.created = new Date();
+    const assertionCount = (run: RunDetails) =>
+      run.steps.filter((step) => (step.details as Record<string, unknown> | undefined)?.assertion === true);
+
+    const runRows = runs.map((run) => {
+      const assertions = assertionCount(run);
+      return {
+        runId: run.id,
+        caseId: run.caseId,
+        caseName: run.caseName,
+        status: runStatusLabel(run.status),
+        startedAt: run.startedAt,
+        endedAt: run.endedAt ?? '',
+        totalSteps: run.totalSteps,
+        passedSteps: run.passedSteps,
+        failedSteps: run.failedSteps,
+        assertions: assertions.length,
+        passedAssertions: assertions.filter((step) => step.status === 'passed').length,
+        evidence: run.evidence.length,
+      };
+    });
+    addSheet(
+      workbook,
+      'Web运行',
+      [
+        { header: '执行记录', key: 'runId', width: 34 },
+        { header: '用例编号', key: 'caseId', width: 22 },
+        { header: '用例名称', key: 'caseName', width: 34 },
+        { header: '结果', key: 'status', width: 10 },
+        { header: '开始时间', key: 'startedAt', width: 24 },
+        { header: '结束时间', key: 'endedAt', width: 24 },
+        { header: '总步骤', key: 'totalSteps', width: 10 },
+        { header: '通过步骤', key: 'passedSteps', width: 10 },
+        { header: '失败步骤', key: 'failedSteps', width: 10 },
+        { header: '断言数', key: 'assertions', width: 10 },
+        { header: '通过断言', key: 'passedAssertions', width: 10 },
+        { header: '证据数', key: 'evidence', width: 10 },
+      ],
+      runRows,
+    );
+
+    const stepRows: Array<Record<string, string | number>> = [];
+    const perfRows: Array<Record<string, string | number>> = [];
+    for (const run of runs) {
+      for (const step of run.steps) {
+        const details = (step.details ?? {}) as Record<string, unknown>;
+        const command = typeof details.command === 'string' ? details.command : '';
+        const pageSnapshot = details.pageSnapshot as Record<string, unknown> | undefined;
+        stepRows.push({
+          runId: run.id,
+          caseId: run.caseId,
+          step: step.stepIndex + 1,
+          command,
+          description: step.description ?? '',
+          assertion: details.assertion === true ? '是' : '否',
+          status: stepStatusLabel(step.status),
+          message: step.message ?? '',
+          url: typeof pageSnapshot?.url === 'string' ? pageSnapshot.url : '',
+          title: typeof pageSnapshot?.title === 'string' ? pageSnapshot.title : '',
+          durationMs: step.durationMs,
+          evidence: step.evidence.map((entry) => entry.path).join('\n'),
+        });
+        if (['performance', 'assertPerformance', 'lighthouse', 'assertLighthouse'].includes(command)) {
+          const metrics = ((details.metrics as Record<string, unknown> | undefined) ?? details) as Record<string, unknown>;
+          const scores = (details.scores as Record<string, unknown> | undefined) ?? {};
+          const num = (value: unknown): string | number => (typeof value === 'number' ? value : '');
+          perfRows.push({
+            runId: run.id,
+            caseId: run.caseId,
+            step: step.stepIndex + 1,
+            command,
+            description: step.description ?? '',
+            url: typeof pageSnapshot?.url === 'string' ? pageSnapshot.url : '',
+            lcpMs: num(metrics.lcpMs),
+            fcpMs: num(metrics.fcpMs),
+            cls: num(metrics.cls),
+            tbtMs: num(metrics.tbtMs),
+            ttfbMs: num(metrics.ttfbMs),
+            loadMs: num(metrics.loadMs),
+            performanceScore: num(scores.performance),
+            accessibilityScore: num(scores.accessibility),
+            bestPracticesScore: num(scores.bestPractices),
+            seoScore: num(scores.seo),
+            thresholdResult: typeof details.passed === 'boolean' ? (details.passed ? '通过' : '未通过') : '',
+          });
+        }
+      }
+    }
+    addSheet(
+      workbook,
+      '断言与步骤',
+      [
+        { header: '执行记录', key: 'runId', width: 34 },
+        { header: '用例编号', key: 'caseId', width: 22 },
+        { header: '步骤', key: 'step', width: 8 },
+        { header: '命令', key: 'command', width: 18 },
+        { header: '步骤描述', key: 'description', width: 36 },
+        { header: '断言', key: 'assertion', width: 8 },
+        { header: '结果', key: 'status', width: 10 },
+        { header: '结果信息', key: 'message', width: 44 },
+        { header: '页面URL', key: 'url', width: 44 },
+        { header: '页面标题', key: 'title', width: 30 },
+        { header: '耗时(ms)', key: 'durationMs', width: 10 },
+        { header: '证据', key: 'evidence', width: 46 },
+      ],
+      stepRows,
+    );
+    addSheet(
+      workbook,
+      'Web覆盖率',
+      [
+        { header: '快照ID', key: 'id', width: 10 },
+        { header: '项目', key: 'projectName', width: 24 },
+        { header: '页面URL', key: 'url', width: 50 },
+        { header: '采集时间', key: 'capturedAt', width: 24 },
+        { header: '文件数', key: 'fileCount', width: 8 },
+        { header: '行覆盖%', key: 'linesPct', width: 10 },
+        { header: '函数覆盖%', key: 'functionsPct', width: 10 },
+        { header: 'block分支覆盖%', key: 'branchesPct', width: 14 },
+        { header: '语句覆盖%', key: 'statementsPct', width: 10 },
+      ],
+      snapshots.map((snapshot) => ({
+        id: snapshot.id,
+        projectName: snapshot.projectName,
+        url: snapshot.summaryPath,
+        capturedAt: snapshot.capturedAt,
+        fileCount: snapshot.fileCount,
+        linesPct: snapshot.lines.pct,
+        functionsPct: snapshot.functions.pct,
+        branchesPct: snapshot.branches.pct,
+        statementsPct: snapshot.statements.pct,
+      })),
+    );
+    const fileRows: Array<Record<string, string | number>> = [];
+    for (const snapshot of snapshots) {
+      for (const file of snapshot.details ?? []) {
+        fileRows.push({
+          snapshotId: snapshot.id,
+          file: file.file,
+          lines: file.lines.pct,
+          lineHits: `${file.lines.covered}/${file.lines.total}`,
+          functions: file.functions.pct,
+          functionHits: `${file.functions.covered}/${file.functions.total}`,
+          branches: file.branches.pct,
+          branchHits: `${file.branches.covered}/${file.branches.total}`,
+          statements: file.statements.pct,
+        });
+      }
+    }
+    addSheet(
+      workbook,
+      'Web覆盖率明细',
+      [
+        { header: '快照ID', key: 'snapshotId', width: 10 },
+        { header: '脚本URL', key: 'file', width: 56 },
+        { header: '行覆盖%', key: 'lines', width: 10 },
+        { header: '行覆盖/总数', key: 'lineHits', width: 14 },
+        { header: '函数覆盖%', key: 'functions', width: 10 },
+        { header: '函数覆盖/总数', key: 'functionHits', width: 14 },
+        { header: 'block分支覆盖%', key: 'branches', width: 14 },
+        { header: '分支覆盖/总数', key: 'branchHits', width: 14 },
+        { header: '语句覆盖%', key: 'statements', width: 10 },
+      ],
+      fileRows,
+    );
+    addSheet(
+      workbook,
+      'Web性能',
+      [
+        { header: '执行记录', key: 'runId', width: 34 },
+        { header: '用例编号', key: 'caseId', width: 22 },
+        { header: '步骤', key: 'step', width: 8 },
+        { header: '命令', key: 'command', width: 18 },
+        { header: '步骤描述', key: 'description', width: 32 },
+        { header: '页面URL', key: 'url', width: 44 },
+        { header: 'LCP(ms)', key: 'lcpMs', width: 10 },
+        { header: 'FCP(ms)', key: 'fcpMs', width: 10 },
+        { header: 'CLS', key: 'cls', width: 10 },
+        { header: 'TBT(ms)', key: 'tbtMs', width: 10 },
+        { header: 'TTFB(ms)', key: 'ttfbMs', width: 10 },
+        { header: '加载耗时(ms)', key: 'loadMs', width: 12 },
+        { header: '性能评分', key: 'performanceScore', width: 10 },
+        { header: '无障碍评分', key: 'accessibilityScore', width: 10 },
+        { header: '最佳实践评分', key: 'bestPracticesScore', width: 12 },
+        { header: 'SEO评分', key: 'seoScore', width: 10 },
+        { header: '阈值结果', key: 'thresholdResult', width: 10 },
+      ],
+      perfRows,
+    );
+    await workbook.xlsx.writeFile(filePath);
+  }
+
   private async copyCases(casesDir: string, caseFiles: string[], packageDir: string): Promise<string[]> {
     const copied: string[] = [];
     for (const file of caseFiles) {
@@ -1281,7 +1532,7 @@ export class DeliverableService {
       await this.writeDefectWorkbook(filePath, defects);
     });
     await writeTracked('05_测试总结报告.docx', async (filePath) => {
-      await writeSummaryDocx(filePath, { projectName, version, generatedAt, cases, runs, defects });
+      await writeSummaryDocx(filePath, { projectName, version, generatedAt, cases, runs, defects, coverageSnapshots });
     });
     await writeTracked('06_需求追踪矩阵.xlsx', async (filePath) => {
       await this.writeRequirementMatrix(filePath, cases, runs, requirements);
@@ -1308,6 +1559,13 @@ export class DeliverableService {
     if (miniProgramRuns.length > 0) {
       await writeTracked('12_小程序白盒记录.xlsx', async (filePath) => {
         await this.writeMiniProgramWorkbook(filePath, miniProgramRuns);
+      });
+    }
+    const webRuns = runs.filter((run) => run.serial === 'web' || run.steps.some((step) => step.action === 'web'));
+    const webCoverageSnapshots = coverageSnapshots.filter((snapshot) => /^https?:\/\//i.test(snapshot.summaryPath));
+    if (webRuns.length > 0) {
+      await writeTracked('13_Web测试记录.xlsx', async (filePath) => {
+        await this.writeWebWorkbook(filePath, webRuns, webCoverageSnapshots);
       });
     }
 
@@ -1342,6 +1600,9 @@ export class DeliverableService {
         : []),
       ...(runs.some((run) => run.serial === 'devtools' || run.steps.some((step) => step.action === 'devtools'))
         ? ['- `12_小程序白盒记录.xlsx`：小程序白盒记录（运行记录、断言与步骤、页面数据快照、性能快照）']
+        : []),
+      ...(runs.some((run) => run.serial === 'web' || run.steps.some((step) => step.action === 'web'))
+        ? ['- `13_Web测试记录.xlsx`：Web 测试记录（Web 运行、断言与步骤、Web 覆盖率、Web 性能）']
         : []),
       '- `07_自动化脚本/`：YAML 用例',
       ...(input.includeEvidence !== false ? ['- `evidence/`：测试证据'] : []),

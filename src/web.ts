@@ -6,6 +6,13 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import type { CaseStep } from './cases.js';
 import { PluginError } from './errors.js';
 import { diffPng } from './visual.js';
+import {
+  buildLighthouseThresholdMetrics,
+  evaluateWebPerformanceThresholds,
+  renderLighthouseHtml,
+  runLighthouseAudit,
+  type WebPerfMetrics,
+} from './web-perf.js';
 import type { CoverageFileCoverage, CoverageMetric, CoverageSnapshot, RunStore } from './store.js';
 
 export interface WebServiceConfig {
@@ -60,6 +67,8 @@ export interface WebActionInput {
   projectName?: string;
   baseline?: string;
   threshold?: number;
+  thresholds?: Record<string, number>;
+  categories?: string[];
 }
 
 export interface WebActionOutput {
@@ -104,6 +113,41 @@ export interface WebCoverageResult {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const PERF_OBSERVER_SCRIPT = `
+(() => {
+  try {
+    const perf = (window.__dshPerf = window.__dshPerf || { lcp: 0, cls: 0, longTasks: [] });
+    if (perf.__installed) return;
+    perf.__installed = true;
+    if (typeof PerformanceObserver === 'function') {
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (entry.startTime > (window.__dshPerf.lcp || 0)) window.__dshPerf.lcp = entry.startTime;
+          }
+        }).observe({ type: 'largest-contentful-paint', buffered: true });
+      } catch (e) {}
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (!entry.hadRecentInput) window.__dshPerf.cls += entry.value;
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      } catch (e) {}
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) window.__dshPerf.longTasks.push(entry.duration);
+        }).observe({ type: 'longtask', buffered: true });
+      } catch (e) {}
+    }
+  } catch (e) {}
+})();
+`;
+
+export function isWebCoverageSnapshot(snapshot: Pick<CoverageSnapshot, 'summaryPath'>): boolean {
+  return /^https?:\/\//i.test(snapshot.summaryPath);
 }
 
 /** Locate an installed Chromium-based browser (Chrome first, then Edge). */
@@ -387,6 +431,7 @@ export class WebService {
         },
         locale: input.locale ?? this.config.locale ?? 'zh-CN',
       });
+      await this.context.addInitScript({ content: PERF_OBSERVER_SCRIPT });
       this.page = await this.context.newPage();
     } catch (error) {
       await this.close().catch(() => undefined);
@@ -450,6 +495,58 @@ export class WebService {
     );
     await mkdir(dir, { recursive: true });
     return dir;
+  }
+
+  private async collectPerformanceMetrics(): Promise<WebPerfMetrics> {
+    const page = this.requirePage();
+    const metrics = await page.evaluate(`(() => {
+      const nav = (performance.getEntriesByType('navigation') || [])[0] || {};
+      const paints = performance.getEntriesByType('paint') || [];
+      const fcpEntry = paints.find((p) => p.name === 'first-contentful-paint');
+      const p = window.__dshPerf || {};
+      const longTasks = Array.isArray(p.longTasks) ? p.longTasks : [];
+      const tbt = longTasks.reduce((sum, d) => sum + Math.max(0, d - 50), 0);
+      const resources = performance.getEntriesByType('resource') || [];
+      const mem = performance.memory || {};
+      const round = (v) => (typeof v === 'number' && isFinite(v) ? Math.round(v) : null);
+      return {
+        url: location.href,
+        ttfbMs: round(nav.responseStart),
+        domContentLoadedMs: round(nav.domContentLoadedEventEnd),
+        loadMs: round(nav.loadEventEnd),
+        fcpMs: round(fcpEntry && fcpEntry.startTime),
+        lcpMs: p.lcp ? Math.round(p.lcp) : null,
+        cls: typeof p.cls === 'number' ? Math.round(p.cls * 1000) / 1000 : 0,
+        tbtMs: Math.round(tbt),
+        longTaskCount: longTasks.length,
+        jsHeapUsedBytes: typeof mem.usedJSHeapSize === 'number' ? mem.usedJSHeapSize : null,
+        resourceCount: resources.length,
+        transferBytes: resources.reduce((sum, r) => sum + (r.transferSize || 0), 0),
+        domNodes: document.getElementsByTagName('*').length,
+      };
+    })()`);
+    return metrics as WebPerfMetrics;
+  }
+
+  private async lighthouseWithReports(input: WebActionInput): Promise<{
+    output: Awaited<ReturnType<typeof runLighthouseAudit>>;
+    jsonPath: string;
+    htmlPath: string;
+  }> {
+    const page = this.requirePage();
+    const url = input.url?.trim() || page.url();
+    const output = await runLighthouseAudit({
+      url,
+      ...(this.launchedPath ? { browserPath: this.launchedPath } : {}),
+      ...(input.categories ? { categories: input.categories } : {}),
+    });
+    const dir = await this.evidenceDir();
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const jsonPath = path.join(dir, `lighthouse-${stamp}.json`);
+    const htmlPath = path.join(dir, `lighthouse-${stamp}.html`);
+    await writeFile(jsonPath, JSON.stringify(output, null, 2), 'utf8');
+    await writeFile(htmlPath, renderLighthouseHtml(output), 'utf8');
+    return { output, jsonPath, htmlPath };
   }
 
   async runAction(input: WebActionInput): Promise<WebActionOutput> {
@@ -594,10 +691,62 @@ export class WebService {
         this.coverageActive = false;
         return await this.storeWebCoverage(entries, input.projectName);
       }
+      case 'performance': {
+        const metrics = await this.collectPerformanceMetrics();
+        return { action, result: metrics };
+      }
+      case 'lighthouse': {
+        const audit = await this.lighthouseWithReports(input);
+        return {
+          action,
+          result: {
+            ...audit.output,
+            reportJsonPath: audit.jsonPath,
+            reportHtmlPath: audit.htmlPath,
+          },
+          evidence: audit.htmlPath,
+          evidenceKind: 'web-lighthouse',
+        };
+      }
+      case 'assertPerformance': {
+        if (!input.thresholds || Object.keys(input.thresholds).length === 0) {
+          throw new PluginError('WEB_THRESHOLDS_REQUIRED', 'thresholds are required for assertPerformance.');
+        }
+        const metrics = await this.collectPerformanceMetrics();
+        const result = evaluateWebPerformanceThresholds(
+          metrics as unknown as Record<string, unknown>,
+          input.thresholds,
+        );
+        return { action, result: { passed: result.passed, checks: result.checks, metrics } };
+      }
+      case 'assertLighthouse': {
+        if (!input.thresholds || Object.keys(input.thresholds).length === 0) {
+          throw new PluginError('WEB_THRESHOLDS_REQUIRED', 'thresholds are required for assertLighthouse.');
+        }
+        const audit = await this.lighthouseWithReports(input);
+        const flat = buildLighthouseThresholdMetrics(audit.output);
+        const result = evaluateWebPerformanceThresholds(
+          flat as unknown as Record<string, unknown>,
+          input.thresholds,
+        );
+        return {
+          action,
+          result: {
+            passed: result.passed,
+            checks: result.checks,
+            scores: audit.output.scores,
+            metrics: audit.output.metrics,
+            reportJsonPath: audit.jsonPath,
+            reportHtmlPath: audit.htmlPath,
+          },
+          evidence: audit.htmlPath,
+          evidenceKind: 'web-lighthouse',
+        };
+      }
       default:
         throw new PluginError(
           'WEB_UNKNOWN_ACTION',
-          `Unsupported web action "${action}". Supported: title, url, text, content, html, evaluate, click, dblclick, hover, fill, type, press, check, uncheck, select, setViewport, scroll, goBack, reload, waitForSelector, isVisible, count, waitForFunction, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, coverageStart, coverageStop.`,
+          `Unsupported web action "${action}". Supported: title, url, text, content, html, evaluate, click, dblclick, hover, fill, type, press, check, uncheck, select, setViewport, scroll, goBack, reload, waitForSelector, isVisible, count, waitForFunction, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, coverageStart, coverageStop, performance, lighthouse, assertPerformance, assertLighthouse.`,
         );
     }
   }
@@ -955,6 +1104,32 @@ export async function runWebCaseStep(service: WebServiceApi, step: WebCaseStep):
       }
       return { message: 'No page error was captured.', details: { exceptions: 0 } };
     }
+    case 'assertPerformance':
+    case 'assertLighthouse': {
+      if (!step.thresholds || Object.keys(step.thresholds).length === 0) {
+        throw new PluginError('WEB_THRESHOLDS_REQUIRED', `thresholds are required for the web ${command} command.`);
+      }
+      const outcome = await service.runAction({
+        action: command,
+        thresholds: step.thresholds,
+        ...(step.url ? { url: step.url } : {}),
+      });
+      const result = (outcome.result ?? {}) as { passed?: boolean; checks?: unknown[] };
+      if (result.passed === false) {
+        throw new PluginError(
+          command === 'assertLighthouse' ? 'WEB_LIGHTHOUSE_THRESHOLD' : 'WEB_PERFORMANCE_THRESHOLD',
+          `Web ${command} threshold not met.`,
+          JSON.stringify(result.checks ?? result).slice(0, 2000),
+        );
+      }
+      return {
+        message: `Web ${command} thresholds passed.`,
+        details: { ...(outcome.result as Record<string, unknown> | null ?? {}) },
+        ...(outcome.evidence
+          ? { evidence: [{ kind: outcome.evidenceKind ?? 'web-lighthouse', path: outcome.evidence }] }
+          : {}),
+      };
+    }
     case 'assertScreenshot': {
       const baselineName = step.baseline?.trim();
       if (!baselineName) throw new PluginError('WEB_BASELINE_REQUIRED', 'baseline is required for the web assertScreenshot command.');
@@ -991,6 +1166,7 @@ export async function runWebCaseStep(service: WebServiceApi, step: WebCaseStep):
         ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
         ...(step.fullPage !== undefined ? { fullPage: step.fullPage } : {}),
         ...(step.projectName !== undefined ? { projectName: step.projectName } : {}),
+        ...(step.thresholds !== undefined ? { thresholds: step.thresholds } : {}),
       });
       const details = outcome.result && typeof outcome.result === 'object'
         ? { ...(outcome.result as Record<string, unknown>) }

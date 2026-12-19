@@ -13,7 +13,7 @@
 - Android 真机链路已在 Xiaomi 18（Android 17 / HyperOS 4.0.6）上完成真实设备验证。
 - Windows OCR 已在真实 Android 截图上验证，并接入 `tapText` 的自动回退链。
 - iOS 已实现 WebDriverAgent 客户端和状态/截图/点击工具，尚未在真实 iOS 设备上验证。
-- 仓库持续维护中；当前插件版本为 `0.16.0`。
+- 仓库持续维护中；当前插件版本为 `0.17.0`。
 
 基本信息：
 
@@ -141,7 +141,7 @@ DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试�
 
 **方式 A：使用发布包（推荐给测试使用者）**
 
-维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.16.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
+维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.17.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
 
 **方式 B：从源码构建**
 
@@ -159,7 +159,7 @@ pnpm pack --pack-destination dist
 然后安装到 DSH profile：
 
 ```powershell
-dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.16.0.tgz
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.17.0.tgz
 ```
 
 > `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-mobile-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。`desktop` profile 由 Electron 桌面端独占管理，普通 `dsh plugin` CLI 可能被拒绝（`profile "desktop" is managed exclusively by the Electron application`）；此时请使用桌面端 **Plugins** 页面安装本地 tgz，或使用桌面端自带的 CLI。
@@ -951,14 +951,38 @@ steps:
     command: close
 ```
 
-命令：`launch`、`goto`、`close`、`click`、`dblclick`、`hover`、`fill`、`type`、`press`、`check`、`uncheck`、`select`、`setViewport`（`value: "1440x900"`）、`scroll`（`value` 为像素）、`goBack`、`reload`、`waitForSelector`、`waitForFunction`、`evaluate`、`html`、`text`、`title`、`url`、`content`、`screenshot`、`consoleLog`、`exceptionLog`、`networkLog`、`clearLogs`、`coverageStart`、`coverageStop`（`projectName` 可选），以及断言：`assertTitle`、`assertUrl`、`assertText`（`selector` 可选）、`assertVisible`、`assertHidden`、`assertExists`、`assertNotExists`、`assertCount`、`assertData`（`script` 求值后与 `value` 比较，可用 `operator`：eq/ne/contains/gt/lt/gte/lte/regex）、`assertConsole`、`assertNetwork`、`assertNoException`、`assertScreenshot`（`baseline`、`threshold`，基线保存在 `dataDir/visual-baselines/web/`）。纯 web 用例不需要安卓设备，运行 serial 记为 `web`。
+命令：`launch`、`goto`、`close`、`click`、`dblclick`、`hover`、`fill`、`type`、`press`、`check`、`uncheck`、`select`、`setViewport`（`value: "1440x900"`）、`scroll`（`value` 为像素）、`goBack`、`reload`、`waitForSelector`、`waitForFunction`、`evaluate`、`html`、`text`、`title`、`url`、`content`、`screenshot`、`consoleLog`、`exceptionLog`、`networkLog`、`clearLogs`、`coverageStart`、`coverageStop`（`projectName` 可选）、`performance`、`lighthouse`、`assertPerformance`（`thresholds`）、`assertLighthouse`（`thresholds`、`url` 可选），以及断言：`assertTitle`、`assertUrl`、`assertText`（`selector` 可选）、`assertVisible`、`assertHidden`、`assertExists`、`assertNotExists`、`assertCount`、`assertData`（`script` 求值后与 `value` 比较，可用 `operator`：eq/ne/contains/gt/lt/gte/lte/regex）、`assertConsole`、`assertNetwork`、`assertNoException`、`assertScreenshot`（`baseline`、`threshold`，基线保存在 `dataDir/visual-baselines/web/`）。纯 web 用例不需要安卓设备，运行 serial 记为 `web`。
 
 - **证据**：网页截图（`web-screenshot`）、DOM 快照（`web-html`）与覆盖率报告（`web-coverage`）保存到 `dataDir/evidence/<日期>/web/`；失败时自动截图。
 - **日志**：console、未捕获异常（pageerror）、网络请求（URL/方法/状态码/资源类型/失败原因）自动采集并保留最近 1000 条，可用 `consoleLog`/`exceptionLog`/`networkLog` 读取、`clearLogs` 清空。
 - **JS 覆盖率（白盒）**：`coverageStart` 开启 Chromium V8 覆盖率，`coverageStop` 汇总并写入覆盖率快照（`projectName` 默认取当前主机名），进入现有覆盖率报告与 `11_白盒覆盖率数据.xlsx`；指标包括行（=语句）、函数与 V8 block 近似分支覆盖率，按脚本 URL 给出文件明细。**注意**：Playwright 的 JS 覆盖率只保留最近一次导航的脚本，跨页面采集时请在离开页面前先 `coverageStop` 保存，再 `coverageStart` 开始下一页（见 `testFile/grace-网页-黑盒与白盒.yaml` 示例）。
 - **`evaluate`/`waitForFunction` 的脚本**：可写 `function(){ ... }`（会自动调用）或表达式；`extract` 同样可用（`details.result.<字段>`）。
 
-限制：当前仅支持 Chromium 内核（Chrome/Edge）；JS 覆盖率无需插桩、无 sourcemap 还原，无法给出 Istanbul 原始语句/分支明细；性能指标（Lighthouse）与 web 专属交付章节尚未接入；storageState 登录态复用尚未实现。
+### Web 性能测试（指标 + Lighthouse + 阈值）
+
+- `performance`：读取当前页面的 Navigation Timing / Paint / LCP / CLS / TBT / JS 堆 / 资源数与传输大小 / DOM 节点数（LCP、CLS、long task 通过 context 注入的 PerformanceObserver 采集）。
+- `lighthouse`：对当前页面（或 `url` 指定页面）运行 Lighthouse（12.x，桌面 1440×900，类别 performance/accessibility/best-practices/seo），返回四项评分及 FCP/LCP/CLS/TBT/SpeedIndex/TTI/TTFB/资源总大小等指标，并在 `dataDir/evidence/<日期>/web/` 写入 `lighthouse-*.html` 与 `.json` 报告。
+- `assertPerformance` / `assertLighthouse`：带 `thresholds` 的阈值断言，未达标则以 `WEB_PERFORMANCE_THRESHOLD` / `WEB_LIGHTHOUSE_THRESHOLD` 使步骤失败。
+
+```yaml
+  - action: web
+    command: performance
+  - action: web
+    command: assertPerformance
+    thresholds: { lcpMs: 5000, fcpMs: 5000, cls: 0.25, tbtMs: 800, ttfbMs: 2000 }
+  - action: web
+    command: assertLighthouse
+    url: "https://www.gracedesktop.com/zh/"
+    thresholds: { performanceScore: 50, accessibilityScore: 80, seoScore: 50, lcpMs: 6000 }
+```
+
+阈值语义：除 `performanceScore` / `accessibilityScore` / `bestPracticesScore` / `seoScore` 为“不低于”（`>=`）外，其余指标均为“不高于”（`<=`）。缺少的指标视为不通过。工具调用使用 `web_action({ action: 'assertPerformance', thresholdsJson: '{"lcpMs":2500}' })`。
+
+### Web 交付文档
+
+存在 `serial=web` 的运行时，交付包会生成 `13_Web测试记录.xlsx`（`Web运行`、`断言与步骤`、`Web覆盖率`、`Web覆盖率明细`、`Web性能` 五个工作表），并在 `05_测试总结报告.docx` 加入“5. Web 测试”章节（Web 运行/断言统计、网页 JS 覆盖率快照、网页性能指标与 Lighthouse 评分）；原测试结论顺延为第 6 节。
+
+限制：当前仅支持 Chromium 内核（Chrome/Edge）；JS 覆盖率无需插桩、无 sourcemap 还原，无法给出 Istanbul 原始语句/分支明细；Web 性能指标为桌面无节流（默认）结果，未做移动端/弱网/多次采样对比；storageState 登录态复用尚未实现。
 
 ## iOS WebDriverAgent 节点
 
@@ -1369,6 +1393,7 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.14.1`：新增设备输入法规则：优先直接使用当前九键/全拼等输入法，不自动安装、切换或重置输入法；规则通过 DSH `systemPrompt` 注册。
 - `v0.15.0`：新增微信开发者工具小程序自动化与白盒能力：YAML `devtools` 步骤与断言、自动真机调试、Istanbul 源码插桩覆盖率（自动采集/合并/阈值）、交付包“小程序白盒”章节、console/异常/网络采集断言、运行时变量提取、页面快照脱敏、视觉回归、性能指标，以及 MP4 录屏（`mode: screen` 用内置 ffmpeg 屏幕捕获，`mode: frames` 截帧回退）。
 - `v0.16.0`：新增本地网页测试（Playwright 驱动 Chrome/Edge）：`web_status`/`web_open`/`web_action`/`web_close` 工具与 YAML `web` 步骤、页面断言/截图/视觉基线、console/异常/网络采集、Chromium V8 JavaScript 覆盖率（行/函数/近似分支）写入覆盖率快照并进入交付包。
+- `v0.17.0`：新增 Web 性能测试（Lighthouse 12 + 页面性能指标 + 阈值断言）与 Web 交付章节（13_Web测试记录.xlsx、总结报告“5. Web 测试”）。
 
 ## 许可证
 

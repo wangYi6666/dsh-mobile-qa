@@ -109,7 +109,7 @@ export function createWebTools(service: WebService) {
         action: {
           type: 'string',
           required: true,
-          description: 'Action: title, url, text, content, html, evaluate, click, dblclick, hover, fill, type, press, check, uncheck, select, setViewport, scroll, goBack, reload, waitForSelector, isVisible, count, waitForFunction, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, coverageStart, coverageStop, goto, launch, close.',
+          description: 'Action: title, url, text, content, html, evaluate, click, dblclick, hover, fill, type, press, check, uncheck, select, setViewport, scroll, goBack, reload, waitForSelector, isVisible, count, waitForFunction, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, coverageStart, coverageStop, performance, lighthouse, assertPerformance, assertLighthouse, goto, launch, close.',
         },
         selector: { type: 'string', description: 'Playwright selector for click/fill/type/check/select/hover/text/waitForSelector/isVisible/count.' },
         index: { type: 'integer', description: 'Zero-based match index when the selector matches multiple elements.' },
@@ -120,6 +120,7 @@ export function createWebTools(service: WebService) {
         timeoutMs: { type: 'integer', description: 'Timeout in milliseconds.' },
         fullPage: { type: 'boolean', description: 'Capture a full-page screenshot.' },
         projectName: { type: 'string', description: 'Project name recorded with the coverage snapshot.' },
+        thresholdsJson: { type: 'string', description: 'JSON object for assertPerformance/assertLighthouse, e.g. {"lcpMs":2500,"cls":0.1,"performanceScore":70}. Non-score metrics require actual <= threshold; score keys require score >= threshold.' },
       },
       output: {
         schema: {
@@ -135,6 +136,24 @@ export function createWebTools(service: WebService) {
       },
       async execute(args) {
         if (!args.action?.trim()) throw new ToolArgsError(['action must not be empty.']);
+        let thresholds: Record<string, number> | undefined;
+        if (args.thresholdsJson?.trim()) {
+          try {
+            const parsed: unknown = JSON.parse(args.thresholdsJson);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              throw new Error('must be a JSON object of numeric thresholds');
+            }
+            thresholds = {};
+            for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+              if (typeof value !== 'number' || !Number.isFinite(value)) {
+                throw new Error(`threshold "${key}" must be a number`);
+              }
+              thresholds[key] = value;
+            }
+          } catch (error) {
+            throw new ToolArgsError([`thresholdsJson is invalid: ${(error as Error).message}`]);
+          }
+        }
         try {
           const outcome = await service.runAction({
             action: args.action,
@@ -147,6 +166,7 @@ export function createWebTools(service: WebService) {
             ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
             ...(args.fullPage !== undefined ? { fullPage: args.fullPage } : {}),
             ...(args.projectName !== undefined ? { projectName: args.projectName } : {}),
+            ...(thresholds !== undefined ? { thresholds } : {}),
           });
           return {
             ok: true,
