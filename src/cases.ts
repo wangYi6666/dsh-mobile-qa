@@ -139,6 +139,16 @@ const stepSchema = z.discriminatedUnion('action', [
       fullPage: z.boolean().optional(),
       operator: z.enum(['eq', 'ne', 'contains', 'gt', 'lt', 'gte', 'lte', 'regex']).optional(),
       thresholds: z.record(z.string(), z.number()).optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      x2: z.number().optional(),
+      y2: z.number().optional(),
+      dx: z.number().optional(),
+      dy: z.number().optional(),
+      steps: z.number().int().min(1).max(1000).optional(),
+      button: z.enum(['left', 'right', 'middle']).optional(),
+      modifiers: z.array(z.string()).optional(),
+      holdKey: z.string().optional(),
     })
     .strict(),
   z

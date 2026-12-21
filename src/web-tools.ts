@@ -104,12 +104,12 @@ export function createWebTools(service: WebService) {
 
     defineTool({
       name: 'web_action',
-      description: 'Operate the opened web page: navigate, query text/HTML, evaluate JS, click/fill/press/hover/check/select, wait, screenshot, read console/exception/network logs and collect JS coverage (coverageStart/coverageStop). Selectors use Playwright syntax: CSS "#id", ".class", "text=登录", "role=button[name=...]".',
+      description: 'Operate the opened web page: navigate, query text/HTML, evaluate JS, click/fill/press/hover/check/select, wait, screenshot, read console/exception/network logs, collect JS coverage (coverageStart/coverageStop), run performance/Lighthouse audits, and simulate raw keyboard/mouse input primitives (keyDown/keyUp, mouseMove/mouseDown/mouseUp, drag with held key or modifiers, wheel with modifiers such as Ctrl+wheel). Selectors use Playwright syntax: CSS "#id", ".class", "text=登录", "role=button[name=...]". Coordinates are viewport CSS pixels.',
       parameters: {
         action: {
           type: 'string',
           required: true,
-          description: 'Action: title, url, text, content, html, evaluate, click, dblclick, hover, fill, type, press, check, uncheck, select, setViewport, scroll, goBack, reload, waitForSelector, isVisible, count, waitForFunction, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, coverageStart, coverageStop, performance, lighthouse, assertPerformance, assertLighthouse, goto, launch, close.',
+          description: 'Action: title, url, text, content, html, evaluate, click, dblclick, hover, fill, type, press, check, uncheck, select, setViewport, scroll, goBack, reload, waitForSelector, isVisible, count, waitForFunction, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, coverageStart, coverageStop, performance, lighthouse, assertPerformance, assertLighthouse, keyDown, keyUp, mouseMove, mouseDown, mouseUp, drag, wheel. (Use web_open/web_close or the YAML launch/goto/close commands for navigation and lifecycle.)',
         },
         selector: { type: 'string', description: 'Playwright selector for click/fill/type/check/select/hover/text/waitForSelector/isVisible/count.' },
         index: { type: 'integer', description: 'Zero-based match index when the selector matches multiple elements.' },
@@ -121,6 +121,16 @@ export function createWebTools(service: WebService) {
         fullPage: { type: 'boolean', description: 'Capture a full-page screenshot.' },
         projectName: { type: 'string', description: 'Project name recorded with the coverage snapshot.' },
         thresholdsJson: { type: 'string', description: 'JSON object for assertPerformance/assertLighthouse, e.g. {"lcpMs":2500,"cls":0.1,"performanceScore":70}. Non-score metrics require actual <= threshold; score keys require score >= threshold.' },
+        x: { type: 'number', description: 'Viewport x (CSS pixels) for mouseMove or wheel position; drag start x.' },
+        y: { type: 'number', description: 'Viewport y (CSS pixels) for mouseMove or wheel position; drag start y.' },
+        x2: { type: 'number', description: 'drag end x.' },
+        y2: { type: 'number', description: 'drag end y.' },
+        dx: { type: 'number', description: 'wheel horizontal delta.' },
+        dy: { type: 'number', description: 'wheel vertical delta (negative scrolls down / zooms out).' },
+        steps: { type: 'integer', description: 'Intermediate mouse.move steps for drag/mouseMove (default 10 for drag).' },
+        button: { type: 'string', description: 'Mouse button for mouseDown/mouseUp/drag: left (default), right or middle.' },
+        modifiers: { type: 'array', items: { type: 'string' }, description: 'Modifier keys held during drag or wheel, e.g. ["Control"] or ["Shift"].' },
+        holdKey: { type: 'string', description: 'Key held while dragging, e.g. "Space" for space+left-drag.' },
       },
       output: {
         schema: {
@@ -136,6 +146,13 @@ export function createWebTools(service: WebService) {
       },
       async execute(args) {
         if (!args.action?.trim()) throw new ToolArgsError(['action must not be empty.']);
+        let button: 'left' | 'right' | 'middle' | undefined;
+        if (args.button !== undefined) {
+          if (args.button !== 'left' && args.button !== 'right' && args.button !== 'middle') {
+            throw new ToolArgsError(['button must be one of: left, right, middle.']);
+          }
+          button = args.button;
+        }
         let thresholds: Record<string, number> | undefined;
         if (args.thresholdsJson?.trim()) {
           try {
@@ -167,6 +184,16 @@ export function createWebTools(service: WebService) {
             ...(args.fullPage !== undefined ? { fullPage: args.fullPage } : {}),
             ...(args.projectName !== undefined ? { projectName: args.projectName } : {}),
             ...(thresholds !== undefined ? { thresholds } : {}),
+            ...(args.x !== undefined ? { x: args.x } : {}),
+            ...(args.y !== undefined ? { y: args.y } : {}),
+            ...(args.x2 !== undefined ? { x2: args.x2 } : {}),
+            ...(args.y2 !== undefined ? { y2: args.y2 } : {}),
+            ...(args.dx !== undefined ? { dx: args.dx } : {}),
+            ...(args.dy !== undefined ? { dy: args.dy } : {}),
+            ...(args.steps !== undefined ? { steps: args.steps } : {}),
+            ...(button !== undefined ? { button } : {}),
+            ...(args.modifiers !== undefined ? { modifiers: args.modifiers } : {}),
+            ...(args.holdKey !== undefined ? { holdKey: args.holdKey } : {}),
           });
           return {
             ok: true,

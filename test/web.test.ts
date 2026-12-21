@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCaseYaml } from '../src/cases.js';
 import { TestRunner } from '../src/runner.js';
 import { RunStore } from '../src/store.js';
-import { resolveWebBrowserPath, summarizeJsCoverage, type JsCoverageEntry, type WebServiceApi } from '../src/web.js';
+import { resolveWebBrowserPath, runWebCaseStep, summarizeJsCoverage, type JsCoverageEntry, type WebActionInput, type WebServiceApi } from '../src/web.js';
 
 describe('web testing helpers', () => {
   it('resolves Chrome/Edge executables per platform', () => {
@@ -96,5 +96,63 @@ steps:
     expect(result.steps[1]?.details?.command).toBe('assertTitle');
     expect((result.steps[1]?.details?.pageSnapshot as { url?: string } | undefined)?.url).toBe(state.url);
     expect(result.evidence.some((entry) => entry.kind === 'web-screenshot')).toBe(true);
+  });
+
+  it('parses and forwards pointer/keyboard primitive fields', async () => {
+    const calls: WebActionInput[] = [];
+    const web: WebServiceApi = {
+      async launch() {
+        return { url: 'about:blank', title: '' };
+      },
+      async goto(url) {
+        return { url, title: '' };
+      },
+      async close() {},
+      async runAction(input) {
+        calls.push(input);
+        return { action: input.action, result: { ok: true } };
+      },
+    };
+    const testCase = parseCaseYaml(`
+id: TC-WEB-INPUT-001
+name: web input primitives
+steps:
+  - action: web
+    command: keyDown
+    value: Control
+  - action: web
+    command: wheel
+    dx: 0
+    dy: -300
+    modifiers: [Control]
+  - action: web
+    command: keyUp
+    value: Control
+  - action: web
+    command: keyDown
+    value: Space
+  - action: web
+    command: drag
+    x: 300
+    y: 300
+    x2: 500
+    y2: 420
+    steps: 12
+    button: left
+    holdKey: Space
+  - action: web
+    command: keyUp
+    value: Space
+`);
+    expect(testCase.steps).toHaveLength(6);
+    for (const step of testCase.steps) {
+      if (step.action !== 'web') throw new Error('expected web step');
+      await runWebCaseStep(web, step);
+    }
+    expect(calls[0]).toMatchObject({ action: 'keyDown', value: 'Control' });
+    expect(calls[1]).toMatchObject({ action: 'wheel', dx: 0, dy: -300, modifiers: ['Control'] });
+    expect(calls[4]).toMatchObject({
+      action: 'drag', x: 300, y: 300, x2: 500, y2: 420, steps: 12, button: 'left', holdKey: 'Space',
+    });
   });
 });

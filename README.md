@@ -16,7 +16,7 @@
 - Windows OCR 已在真实 Android 截图上验证，并接入 `tapText` 的自动回退链。
 - 微信小程序链路（开发者工具自动化、源码插桩覆盖率、录屏）已在真实项目上验证；Web 链路（Playwright 黑盒、V8 JS 覆盖率、Lighthouse 性能与阈值断言）已在 Grace 官网（gracedesktop.com）上实测通过。
 - iOS 已实现 WebDriverAgent 客户端和状态/截图/点击工具，尚未在真实 iOS 设备上验证。
-- 仓库持续维护中；当前插件版本为 `0.18.0`。
+- 仓库持续维护中；当前插件版本为 `0.19.1`。
 
 基本信息：
 
@@ -144,7 +144,7 @@ DSH Mobile QA 面向需要使用 AI 辅助完成移动端测试的 QA、测试�
 
 **方式 A：使用发布包（推荐给测试使用者）**
 
-维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.18.0.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
+维护者执行 `pnpm pack --pack-destination dist` 生成 `dsh-mobile-qa-0.19.1.tgz`，并将其上传到 Gitee 或 GitHub Release。使用者从 Release 下载 tgz 后直接安装；如果当前 Release 还没有附件，请使用方式 B。
 
 **方式 B：从源码构建**
 
@@ -162,7 +162,7 @@ pnpm pack --pack-destination dist
 然后安装到 DSH profile：
 
 ```powershell
-dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.18.0.tgz
+dsh plugin --profile my-phone-qa add -w .\dist\dsh-mobile-qa-0.19.1.tgz
 ```
 
 > `my-phone-qa` 请替换为你的 profile 名称，例如 `desktop`。某些 pnpm 版本会提示 `ERR_PNPM_ADDING_TO_ROOT`，此时需要使用 `-w`。安装完成后，DSH 会把 `dsh-mobile-qa` 追加到该 profile 的 bundle 列表。要在 Web 界面显示“AI 真机测试”设置页，profile 需要包含 `@deepseek-ai/dsh-web-app`；若要在当前桌面 DSH 中使用，请安装到 `desktop` profile 并重启 DSH。`desktop` profile 由 Electron 桌面端独占管理，普通 `dsh plugin` CLI 可能被拒绝（`profile "desktop" is managed exclusively by the Electron application`）；此时请使用桌面端 **Plugins** 页面安装本地 tgz，或使用桌面端自带的 CLI。
@@ -954,12 +954,63 @@ steps:
     command: close
 ```
 
-命令：`launch`、`goto`、`close`、`click`、`dblclick`、`hover`、`fill`、`type`、`press`、`check`、`uncheck`、`select`、`setViewport`（`value: "1440x900"`）、`scroll`（`value` 为像素）、`goBack`、`reload`、`waitForSelector`、`waitForFunction`、`evaluate`、`html`、`text`、`title`、`url`、`content`、`screenshot`、`consoleLog`、`exceptionLog`、`networkLog`、`clearLogs`、`coverageStart`、`coverageStop`（`projectName` 可选）、`performance`、`lighthouse`、`assertPerformance`（`thresholds`）、`assertLighthouse`（`thresholds`、`url` 可选），以及断言：`assertTitle`、`assertUrl`、`assertText`（`selector` 可选）、`assertVisible`、`assertHidden`、`assertExists`、`assertNotExists`、`assertCount`、`assertData`（`script` 求值后与 `value` 比较，可用 `operator`：eq/ne/contains/gt/lt/gte/lte/regex）、`assertConsole`、`assertNetwork`、`assertNoException`、`assertScreenshot`（`baseline`、`threshold`，基线保存在 `dataDir/visual-baselines/web/`）。纯 web 用例不需要安卓设备，运行 serial 记为 `web`。
+命令：`launch`、`goto`、`close`、`click`、`dblclick`、`hover`、`fill`、`type`、`press`、`check`、`uncheck`、`select`、`setViewport`（`value: "1440x900"`）、`scroll`（`value` 为像素）、`goBack`、`reload`、`waitForSelector`、`waitForFunction`、`evaluate`、`html`、`text`、`title`、`url`、`content`、`screenshot`、`consoleLog`、`exceptionLog`、`networkLog`、`clearLogs`、`coverageStart`、`coverageStop`（`projectName` 可选）、`performance`、`lighthouse`、`assertPerformance`（`thresholds`）、`assertLighthouse`（`thresholds`、`url` 可选）、`keyDown`/`keyUp`（`value` 键名，如 `Space`、`Control`）、`mouseMove`（`x`、`y`，可选 `steps`）、`mouseDown`/`mouseUp`（`button`）、`drag`（`x`、`y`、`x2`、`y2`，可选 `steps`、`button`、`modifiers`、`holdKey`）、`wheel`（`dx`、`dy`，可选 `modifiers`、`x`、`y`），以及断言：`assertTitle`、`assertUrl`、`assertText`（`selector` 可选）、`assertVisible`、`assertHidden`、`assertExists`、`assertNotExists`、`assertCount`、`assertData`（`script` 求值后与 `value` 比较，可用 `operator`：eq/ne/contains/gt/lt/gte/lte/regex）、`assertConsole`、`assertNetwork`、`assertNoException`、`assertScreenshot`（`baseline`、`threshold`，基线保存在 `dataDir/visual-baselines/web/`）。纯 web 用例不需要安卓设备，运行 serial 记为 `web`。
 
 - **证据**：网页截图（`web-screenshot`）、DOM 快照（`web-html`）与覆盖率报告（`web-coverage`）保存到 `dataDir/evidence/<日期>/web/`；失败时自动截图。
 - **日志**：console、未捕获异常（pageerror）、网络请求（URL/方法/状态码/资源类型/失败原因）自动采集并保留最近 1000 条，可用 `consoleLog`/`exceptionLog`/`networkLog` 读取、`clearLogs` 清空。
 - **JS 覆盖率（白盒）**：`coverageStart` 开启 Chromium V8 覆盖率，`coverageStop` 汇总并写入覆盖率快照（`projectName` 默认取当前主机名），进入现有覆盖率报告与 `11_白盒覆盖率数据.xlsx`；指标包括行（=语句）、函数与 V8 block 近似分支覆盖率，按脚本 URL 给出文件明细。**注意**：Playwright 的 JS 覆盖率只保留最近一次导航的脚本，跨页面采集时请在离开页面前先 `coverageStop` 保存，再 `coverageStart` 开始下一页（见 `testFile/grace-网页-黑盒与白盒.yaml` 示例）。
 - **`evaluate`/`waitForFunction` 的脚本**：可写 `function(){ ... }`（会自动调用）或表达式；`extract` 同样可用（`details.result.<字段>`）。
+
+### 键盘/鼠标输入原语（组合操作）
+
+除常规的 `click`/`fill` 外，还支持“按住 → 操作 → 松开”的底层真实输入（Playwright CDP 输入，事件 `isTrusted=true`，能触发画布/图表/地图类应用自己的监听器）：
+
+| 命令 | 参数 | 说明 |
+|---|---|---|
+| `keyDown` / `keyUp` | `value`（键名：`Control`、`Shift`、`Alt`、`Meta`、`Space`、`ArrowLeft`…） | 按住 / 松开一个键（成对使用） |
+| `mouseMove` | `x`、`y`（视口 CSS 像素），可选 `steps` | 移动鼠标 |
+| `mouseDown` / `mouseUp` | `button`：`left`（默认）/ `right` / `middle` | 按下 / 抬起（成对使用） |
+| `drag` | `x`、`y` → `x2`、`y2`，可选 `steps`（默认 10）、`button`、`modifiers`、`holdKey` | 按住左键从起点拖到终点；`holdKey: Space` 即拖动全程按住空格（空格+左键拖动） |
+| `wheel` | `dx` / `dy`（至少一个非零），可选 `modifiers`（如 `["Control"]`）、`x`、`y` | 发送滚轮事件；`modifiers: ["Control"]` 即 Ctrl+滚轮 |
+
+```yaml
+# Ctrl + 滚轮（网页/图表缩放）
+- action: web
+  command: wheel
+  dx: 0
+  dy: -300
+  modifiers: [Control]
+  x: 1008
+  y: 475
+
+# 也可以手动按住/松开（等价）
+- action: web
+  command: keyDown
+  value: Control
+- action: web
+  command: mouseMove
+  x: 1008
+  y: 475
+- action: web
+  command: wheel
+  dx: 0
+  dy: -300
+- action: web
+  command: keyUp
+  value: Control
+
+# 空格 + 左键拖动（画布/图表平移）
+- action: web
+  command: drag
+  x: 1008
+  y: 475
+  x2: 1188
+  y2: 535
+  steps: 15
+  holdKey: Space
+```
+
+> 已在 Apache ECharts 示例编辑器（`https://echarts.apache.org/examples/zh/editor.html?c=bar-large`）实测：`wheel` + `modifiers: ["Control"]` 触发 `wheel` 事件（`ctrlKey=true`、`isTrusted=true`、target=CANVAS），图表 `dataZoom` 从 0–100 缩放到 4.24–95.15；`drag` + `holdKey: "Space"` 过程中捕获到 `keydown Space` → `pointerdown/mousedown`（button=0, buttons=1）→ 16 次 `pointermove/mousemove` → `pointerup/mouseup` → `keyup Space`（全部 `isTrusted=true`），`dataZoom` 从 4.24–95.15 平移到 0–90.91。无头模式下 Ctrl+滚轮没有改变浏览器缩放（DPR 始终 1）；有界面的 Chrome 里 Ctrl+滚轮可能同时触发浏览器自身缩放，属浏览器行为。坐标是视口 CSS 像素（iframe 内的元素按主页面坐标计算）。
 
 ### Web 性能测试（指标 + Lighthouse + 阈值）
 
@@ -1398,6 +1449,8 @@ pnpm exec tsx scripts/ocr-demo.ts             # 用真实截图验证 Windows OC
 - `v0.16.0`：新增本地网页测试（Playwright 驱动 Chrome/Edge）：`web_status`/`web_open`/`web_action`/`web_close` 工具与 YAML `web` 步骤、页面断言/截图/视觉基线、console/异常/网络采集、Chromium V8 JavaScript 覆盖率（行/函数/近似分支）写入覆盖率快照并进入交付包。
 - `v0.17.0`：新增 Web 性能测试（Lighthouse 12 + 页面性能指标 + 阈值断言）与 Web 交付章节（13_Web测试记录.xlsx、总结报告“5. Web 测试”）。
 - `v0.18.0`：适配 DSH 0.3.0-rc.4：`engines.dsh` 更新为 `^0.3.0-rc.4`，`@deepseek-ai/dsh-tools` / `schemastery` / `cordis` peer 声明同步到运行版本。
+- `v0.19.0`：新增 Web 键盘/鼠标输入原语：`keyDown`/`keyUp`、`mouseMove`/`mouseDown`/`mouseUp`、`wheel`（支持 Ctrl 等 modifiers）、`drag`（支持 holdKey，如 Space + 左键拖动）；已在 ECharts 示例编辑器页实测。
+- `v0.19.1`：修正 `web_action` 的动作说明：`goto`/`launch`/`close` 属于 YAML 命令或 `web_open`/`web_close`，不是 `web_action` 动作。
 
 ## 许可证
 

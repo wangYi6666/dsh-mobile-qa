@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-qa",
-  "version": "0.18.0",
+  "version": "0.19.1",
   "description": "DeepSeek Harness (DSH) AI test automation plugin: Android real-device & WeChat mini program automation, Playwright web testing, JS coverage, Lighthouse performance and test deliverables.",
   "keywords": [
     "deepseek-harness",

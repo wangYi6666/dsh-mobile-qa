@@ -69,6 +69,16 @@ export interface WebActionInput {
   threshold?: number;
   thresholds?: Record<string, number>;
   categories?: string[];
+  x?: number;
+  y?: number;
+  x2?: number;
+  y2?: number;
+  dx?: number;
+  dy?: number;
+  steps?: number;
+  button?: 'left' | 'right' | 'middle';
+  modifiers?: string[];
+  holdKey?: string;
 }
 
 export interface WebActionOutput {
@@ -743,10 +753,87 @@ export class WebService {
           evidenceKind: 'web-lighthouse',
         };
       }
+      case 'keyDown':
+      case 'keyUp': {
+        const key = (input.value ?? '').trim();
+        if (!key) {
+          throw new PluginError('WEB_KEY_REQUIRED', `value (key name, e.g. "Space" or "Control") is required for ${action}.`);
+        }
+        if (action === 'keyDown') await page.keyboard.down(key);
+        else await page.keyboard.up(key);
+        return { action, result: { key } };
+      }
+      case 'mouseMove': {
+        if (typeof input.x !== 'number' || typeof input.y !== 'number') {
+          throw new PluginError('WEB_COORDINATES_REQUIRED', 'x and y are required for mouseMove.');
+        }
+        await page.mouse.move(input.x, input.y, input.steps !== undefined ? { steps: input.steps } : undefined);
+        return { action, result: { x: input.x, y: input.y } };
+      }
+      case 'mouseDown':
+      case 'mouseUp': {
+        const button = input.button ?? 'left';
+        if (action === 'mouseDown') await page.mouse.down({ button });
+        else await page.mouse.up({ button });
+        return { action, result: { button } };
+      }
+      case 'drag': {
+        const { x, y, x2, y2 } = input;
+        if (typeof x !== 'number' || typeof y !== 'number' || typeof x2 !== 'number' || typeof y2 !== 'number') {
+          throw new PluginError('WEB_COORDINATES_REQUIRED', 'x, y, x2 and y2 are required for drag.');
+        }
+        const button = input.button ?? 'left';
+        const steps = input.steps ?? 10;
+        const modifiers = input.modifiers ?? [];
+        const holdKey = input.holdKey?.trim();
+        for (const modifier of modifiers) await page.keyboard.down(modifier);
+        if (holdKey) await page.keyboard.down(holdKey);
+        try {
+          await page.mouse.move(x, y);
+          await page.mouse.down({ button });
+          await page.mouse.move(x2, y2, { steps });
+          await page.mouse.up({ button });
+        } finally {
+          if (holdKey) await page.keyboard.up(holdKey).catch(() => undefined);
+          for (const modifier of [...modifiers].reverse()) await page.keyboard.up(modifier).catch(() => undefined);
+        }
+        return { action, result: { from: [x, y], to: [x2, y2], steps, button, modifiers, holdKey: holdKey ?? null } };
+      }
+      case 'wheel': {
+        const dx = input.dx ?? 0;
+        const dy = input.dy ?? 0;
+        if (typeof dx !== 'number' || typeof dy !== 'number' || (dx === 0 && dy === 0)) {
+          throw new PluginError('WEB_WHEEL_DELTA_REQUIRED', 'wheel requires dx and/or dy (non-zero numbers).');
+        }
+        if (input.x !== undefined || input.y !== undefined) {
+          if (typeof input.x !== 'number' || typeof input.y !== 'number') {
+            throw new PluginError('WEB_COORDINATES_REQUIRED', 'wheel needs both x and y when a position is given.');
+          }
+          await page.mouse.move(input.x, input.y);
+        }
+        const modifiers = input.modifiers ?? [];
+        for (const modifier of modifiers) await page.keyboard.down(modifier);
+        try {
+          await page.mouse.wheel(dx, dy);
+        } finally {
+          for (const modifier of [...modifiers].reverse()) await page.keyboard.up(modifier).catch(() => undefined);
+        }
+        await sleep(100);
+        return {
+          action,
+          result: {
+            dx,
+            dy,
+            modifiers,
+            scrollX: await page.evaluate('window.scrollX'),
+            scrollY: await page.evaluate('window.scrollY'),
+          },
+        };
+      }
       default:
         throw new PluginError(
           'WEB_UNKNOWN_ACTION',
-          `Unsupported web action "${action}". Supported: title, url, text, content, html, evaluate, click, dblclick, hover, fill, type, press, check, uncheck, select, setViewport, scroll, goBack, reload, waitForSelector, isVisible, count, waitForFunction, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, coverageStart, coverageStop, performance, lighthouse, assertPerformance, assertLighthouse.`,
+          `Unsupported web action "${action}". Supported: title, url, text, content, html, evaluate, click, dblclick, hover, fill, type, press, check, uncheck, select, setViewport, scroll, goBack, reload, waitForSelector, isVisible, count, waitForFunction, screenshot, consoleLog, exceptionLog, networkLog, clearLogs, coverageStart, coverageStop, performance, lighthouse, assertPerformance, assertLighthouse, keyDown, keyUp, mouseMove, mouseDown, mouseUp, drag, wheel.`,
         );
     }
   }
@@ -1167,6 +1254,16 @@ export async function runWebCaseStep(service: WebServiceApi, step: WebCaseStep):
         ...(step.fullPage !== undefined ? { fullPage: step.fullPage } : {}),
         ...(step.projectName !== undefined ? { projectName: step.projectName } : {}),
         ...(step.thresholds !== undefined ? { thresholds: step.thresholds } : {}),
+        ...(step.x !== undefined ? { x: step.x } : {}),
+        ...(step.y !== undefined ? { y: step.y } : {}),
+        ...(step.x2 !== undefined ? { x2: step.x2 } : {}),
+        ...(step.y2 !== undefined ? { y2: step.y2 } : {}),
+        ...(step.dx !== undefined ? { dx: step.dx } : {}),
+        ...(step.dy !== undefined ? { dy: step.dy } : {}),
+        ...(step.steps !== undefined ? { steps: step.steps } : {}),
+        ...(step.button !== undefined ? { button: step.button } : {}),
+        ...(step.modifiers !== undefined ? { modifiers: step.modifiers } : {}),
+        ...(step.holdKey !== undefined ? { holdKey: step.holdKey } : {}),
       });
       const details = outcome.result && typeof outcome.result === 'object'
         ? { ...(outcome.result as Record<string, unknown>) }
